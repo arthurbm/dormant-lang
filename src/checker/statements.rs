@@ -75,7 +75,9 @@ impl<'a> Checker<'a> {
             } => {
                 let is_const = *kind == ast::DeclKind::Const;
                 let Some(annotation) = ty else {
-                    let value = self.plain(value).and_then(|value| self.infer(value, name));
+                    let value = self
+                        .without_await(value)
+                        .and_then(|value| self.infer(value, name));
                     let ty = value.as_ref().ok().map(|value| value.ty.clone());
                     let var = self.declare(name, ty, is_const);
                     return Ok(Stmt::Assign {
@@ -86,7 +88,7 @@ impl<'a> Checker<'a> {
                 let ty = self.resolve_type(annotation);
                 let value = match &ty {
                     Ok(ty) => self
-                        .plain(value)
+                        .without_await(value)
                         .and_then(|value| self.expect(value, ty, name)),
                     Err(reported) => Err(*reported),
                 };
@@ -99,7 +101,7 @@ impl<'a> Checker<'a> {
             ast::Stmt::Assign { name, value } => {
                 let var = self.assignable(name)?;
                 let ty = self.vars[var.0].ty.clone();
-                let value = self.plain(value)?;
+                let value = self.without_await(value)?;
                 let value = self.expect(value, &ty, name)?;
                 Ok(Stmt::Assign { var, value })
             }
@@ -114,14 +116,14 @@ impl<'a> Checker<'a> {
             }
             ast::Stmt::Return(value) => self.return_stmt(value.as_ref()),
             ast::Stmt::ExprStmt(value) => {
-                let value = self.plain(value)?;
+                let value = self.without_await(value)?;
                 Ok(Stmt::Expr(self.infer(value, "[]")?))
             }
         }
     }
 
-    /// O valor de um comando que não pode suspender: recusa o `await`.
-    fn plain<'v>(&mut self, value: &'v ast::Value) -> Checked<&'v ast::Expr> {
+    /// A expressão de um comando que não pode suspender. Recusa o `await`.
+    fn without_await<'v>(&mut self, value: &'v ast::Value) -> Checked<&'v ast::Expr> {
         if !value.awaited {
             return Ok(&value.expr);
         }
