@@ -307,7 +307,7 @@ fn registry<'a>(
             let vars = map
                 .vars
                 .iter()
-                .map(|(name, ty)| (name.as_str(), string(ty)));
+                .map(|(name, ty)| (name.as_str(), string(&ty.to_string())));
             out.line(&format!("vars: {},", object(vars)));
             out.close("},");
         }

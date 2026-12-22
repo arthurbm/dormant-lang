@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 use crate::analysis::{LiveVariables, solve_mfp};
 use crate::cfg::BlockId;
 use crate::tac::{Function, Local, TacProgram, Terminator};
+use crate::ty::Ty;
 use crate::typed::{Signature, SuspensionId, TypedProgram, VarId};
 
 const ALWAYS_JSON: &str = "textos, listas e mapas de texto sempre viram JSON";
@@ -50,7 +51,7 @@ pub struct StackMap {
     /// O Step esperado, ou `None` num `sleep`.
     pub step: Option<StepSignature>,
     /// As Variáveis vivas e seus tipos, pelo nome do fonte.
-    pub vars: BTreeMap<String, String>,
+    pub vars: BTreeMap<String, Ty>,
     /// Um resumo de `kind`, `step` e `vars`. Dois pontos com o mesmo hash
     /// aceitam os mesmos Checkpoints.
     pub stack_map_hash: String,
@@ -67,8 +68,8 @@ pub enum SuspensionKind {
 #[serde(rename_all = "camelCase")]
 pub struct StepSignature {
     pub name: String,
-    pub params: Vec<String>,
-    pub return_type: String,
+    pub params: Vec<Ty>,
+    pub return_type: Ty,
 }
 
 impl Metadata {
@@ -154,7 +155,7 @@ pub(super) fn suspension_points(
         let saved = checkpoint_vars(function, live.exit(id), terminator.dst());
         let vars = saved
             .iter()
-            .map(|(name, var)| (name.clone(), function.vars[var.0].ty.to_string()))
+            .map(|(name, var)| (name.clone(), function.vars[var.0].ty.clone()))
             .collect();
         Some(SuspensionPoint {
             stack_map: StackMap::new(suspension_id, step, vars),
@@ -213,7 +214,7 @@ impl StackMap {
     fn new(
         suspension_id: SuspensionId,
         step: Option<&Signature>,
-        vars: BTreeMap<String, String>,
+        vars: BTreeMap<String, Ty>,
     ) -> Self {
         let kind = match step {
             Some(_) => SuspensionKind::Step,
@@ -235,8 +236,8 @@ impl From<&Signature> for StepSignature {
     fn from(signature: &Signature) -> Self {
         StepSignature {
             name: signature.name.clone(),
-            params: signature.params.iter().map(|p| p.ty.to_string()).collect(),
-            return_type: signature.return_type.to_string(),
+            params: signature.params.iter().map(|p| p.ty.clone()).collect(),
+            return_type: signature.return_type.clone(),
         }
     }
 }
@@ -249,13 +250,13 @@ impl From<&Signature> for StepSignature {
 fn stack_map_hash(
     kind: SuspensionKind,
     step: Option<&StepSignature>,
-    vars: &BTreeMap<String, String>,
+    vars: &BTreeMap<String, Ty>,
 ) -> String {
     #[derive(Serialize)]
     struct Canonical<'a> {
         kind: SuspensionKind,
         step: Option<&'a StepSignature>,
-        vars: &'a BTreeMap<String, String>,
+        vars: &'a BTreeMap<String, Ty>,
     }
     let json = serde_json::to_string(&Canonical { kind, step, vars }).expect(ALWAYS_JSON);
     let digest = Sha256::digest(json);

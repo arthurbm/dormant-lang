@@ -192,14 +192,9 @@ pub fn resolve_type(
     let ast::Type::Named { name, dims } = ty else {
         return Err(report("Promise", promise));
     };
-    let base = match name.as_str() {
-        "int" => Ty::Int,
-        "float" => Ty::Float,
-        "boolean" => Ty::Bool,
-        "string" => Ty::Str,
-        "void" => Ty::Void,
-        "Promise" => return Err(report("Promise", promise)),
-        _ => return Err(report(name, "tipo desconhecido")),
-    };
-    Ok((0..*dims).fold(base, |element, _| Ty::List(Box::new(element))))
+    match Ty::scalar(name) {
+        Some(ty) => Ok(ty.nested(*dims)),
+        None if name == "Promise" => Err(report("Promise", promise)),
+        None => Err(report(name, "tipo desconhecido")),
+    }
 }
