@@ -36,7 +36,11 @@ fn sources(dir: &str) -> Vec<PathBuf> {
     files
 }
 
-const EVOLUTION: [&str; 2] = ["recompute-total", "total-after-sleep"];
+const EVOLUTION: [&str; 3] = [
+    "recompute-total",
+    "total-after-sleep",
+    "constant-across-sleep",
+];
 
 #[test]
 fn programas_validos_sao_aceitos() {

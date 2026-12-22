@@ -174,3 +174,25 @@ fn execucao_concluida_devolve_o_retorno_em_qualquer_versao() {
         assert_eq!(reopened.process(&[]).expect_code(0).stdout, stdout);
     }
 }
+
+/// Um limite da comparação (docs/design.md, seção 7.8). A constante não está
+/// no Checkpoint, e a retomada usa a da versão nova: o preço cobrado é um, e o
+/// comparado depois da espera é outro. Nenhuma das duas versões, sozinha,
+/// devolveria `false`.
+#[test]
+fn uma_constante_mudada_vale_para_o_que_vem_depois_da_retomada() {
+    let pair = Pair::new("constant-across-sleep");
+    pair.compat().expect_code(0);
+    for version in [&pair.old, &pair.new] {
+        let out = Run::new(version, "cobrar", "[42]").process(&[]);
+        assert!(out.expect_code(0).stdout.ends_with("true\n"));
+    }
+    let out = pair.resume_by_snapshot(2).expect_code(0);
+    assert_eq!(out.stdout, "false\n");
+    let out = pair.resume_by_replay(2).expect_code(1);
+    assert!(
+        out.stderr.contains("ReplayDivergenceError"),
+        "{}",
+        out.stderr
+    );
+}

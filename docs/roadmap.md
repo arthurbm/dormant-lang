@@ -26,6 +26,7 @@ O projeto implementa **as duas estratégias de retomada** (replay no interpretad
 - O parser é recursivo. Algumas centenas de parênteses ou de `else if` aninhados estouram a pilha e derrubam o processo.
 - O `tsc` recusa comparar constantes de literais diferentes (`const x = 1; return x === 2;`), e o `dormant check` aceita.
 - O `dormant compat` compara os Pontos de suspensão pela posição. Um ponto inserido no meio, ao lado de outro com o mesmo Stack map, só gera aviso ([`design.md`](design.md), Seção 7.8).
+- "Compatível" fala do formato do Checkpoint, e não do resultado. Uma constante trocada na versão nova vale para o resto de uma execução antiga, mesmo que a parte já executada tenha usado a outra ([`design.md`](design.md), Seção 7.8).
 - No modo `--islands`, o scanner não reconhece expressões regulares ([`design.md`](design.md), Seção 7.9).
 - Nada impede dois processos de usar o mesmo log ou o mesmo Checkpoint ao mesmo tempo.
 

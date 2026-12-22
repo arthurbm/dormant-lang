@@ -343,6 +343,8 @@ Outras regras existem pelo mesmo motivo, para que um programa aceito não se com
 - **`<`, `<=`, `>` e `>=` só comparam números.** O JavaScript ordena strings por unidades UTF-16, e o Rust, por bytes UTF-8; as duas ordens discordam fora do plano básico do Unicode.
 - **Escapes de string são uma lista fechada:** `\"`, `\\`, `\n`, `\r`, `\t`, `\0` e `\uXXXX`. Um caractere fora do plano básico, como um emoji, pode ser escrito direto ou com o par de *surrogates* (dois `\uXXXX` seguidos). Metade de um par é recusada, porque não existe em UTF-8 e se perderia no Checkpoint.
 - **Um nome vale para o bloco inteiro.** Em JavaScript, um `const x` cobre o `x` de fora desde a chave que abre o bloco, e ler `x` antes da declaração é erro de execução (a *temporal dead zone*). O verificador recusa essa leitura em vez de usar a variável de fora. Parâmetros e corpo da função são um escopo só.
+- **O valor de um `return` começa na mesma linha.** Em JavaScript, uma quebra de linha depois do `return` o encerra (a *inserção automática de ponto e vírgula*), e a linha de baixo vira outro comando. O parser recusa o programa nesse caso, em vez de escolher um dos dois sentidos.
+- **Uma lista tem no máximo 64 níveis de aninhamento.** O log e o Checkpoint são JSON, e quem lê JSON limita a profundidade. Com o limite no verificador, tudo o que uma execução grava pode ser lido na retomada.
 - **`while (true)` conta como caminho que nunca termina** na regra do `return` obrigatório, como no `tsc`, já que a linguagem não tem `break`. Outras condições constantes não são avaliadas.
 
 ### 6.2 Regras específicas do verificador de tipos
@@ -609,7 +611,7 @@ Entre o efeito de um Step e a gravação da linha existe um intervalo. Se o proc
 |---|---|
 | `invoice.js` | O programa: uma função por Workflow, Step e auxiliar, e o registro `$program` |
 | `dormant-runtime.js` | O Runtime, igual para todos os programas, com o codec de `runtime/value.js` embutido |
-| `package.json` | `{"type":"module"}`, para o Node ler os `.js` como módulos. Se o diretório já tem um com esse tipo, ele fica como está; se tem um de outro tipo, o comando recusa |
+| `package.json` | `{"type":"module"}`, para o Node ler os `.js` como módulos. Se o diretório já tem um com esse tipo, ele fica como está; se tem um de outro tipo ou que não dá para ler, o comando recusa |
 | `invoice.metadata.json` | Os Stack maps e os Effect sets (Seção 7.4) |
 
 **O trampolim.** A lógica do Workflow é uma função síncrona, que não espera nada nem toca o disco. Ela roda até o próximo Ponto de suspensão e devolve um pedido. O Runtime atende o pedido e a chama de novo, no estado seguinte. Essa ida e volta se chama trampolim: a função "quica" de volta no laço que a chamou.
@@ -659,7 +661,7 @@ O número do estado pode mudar a cada compilação. Por isso o Checkpoint guarda
 
 `pending` é o que falta fazer: um Step, um `sleep` (com o instante absoluto de acordar, `wakeAt`) ou nada (`done`, com o retorno). A ordem é sempre a mesma: gravar o pendente, executar o efeito, avançar a máquina, gravar o próximo. Se o processo morre depois do efeito e antes da próxima gravação, a retomada repete o Step. A garantia é a mesma do Replay, pelo menos uma vez. As duas estratégias diferem no momento da gravação: o log do Replay registra um Step depois que ele conclui, e o Checkpoint registra antes de ele começar.
 
-A gravação escreve num arquivo ao lado, força o conteúdo para o disco e troca o nome (`rename`). O sistema de arquivos faz a troca de uma vez, e quem abre o Checkpoint encontra o antigo ou o novo, nunca um pedaço. O nome do arquivo ao lado é sorteado a cada gravação, para nunca coincidir com um que já exista, e ele é apagado se a gravação falhar. Se `--checkpoint` é um link simbólico, o Checkpoint é o alvo: tudo acontece no diretório dele, e o link continua no lugar.
+A gravação escreve num arquivo ao lado, força o conteúdo para o disco e troca o nome (`rename`). O sistema de arquivos faz a troca de uma vez, e quem abre o Checkpoint encontra o antigo ou o novo, nunca um pedaço. O nome do arquivo ao lado é sorteado a cada gravação, para nunca coincidir com um que já exista, e ele é apagado se a gravação falhar. Se `--checkpoint` é um link simbólico, o Checkpoint é o alvo: tudo acontece no diretório dele, e o link continua no lugar. Um caminho relativo vale a partir do diretório em que o processo começou, mesmo que um Step externo troque de diretório.
 
 **Um caminho só.** Depois de gravar um Checkpoint, o Runtime continua a partir do que gravou, relido pelo mesmo código da retomada, e não do que estava na memória. Seguir em frente e retomar são assim a mesma operação.
 
@@ -772,6 +774,17 @@ O diagnóstico e os avisos saem em `stderr`. Sem incompatibilidades, um resumo s
 
 **O que a comparação não vê.** O `suspensionId` é a posição do ponto no fonte. Um ponto inserido no meio desloca os seguintes, e cada um passa a ser comparado com o vizinho. Em geral isso aparece como incompatibilidade. Se os dois vizinhos têm o mesmo Stack map (dois `sleep`s seguidos com as mesmas Variáveis vivas, por exemplo), a comparação e o Runtime os aceitam, e a execução antiga retoma no ponto que ocupa aquela posição. O aviso de ponto novo é o sinal para conferir.
 
+A comparação também não olha o que o código faz com as Variáveis vivas. "Compatível" quer dizer que o Checkpoint tem tudo de que a versão nova precisa para continuar, e não que o resultado seria o de alguma das versões sozinha. Uma constante mostra a diferença:
+
+```ts
+const preco = 500; // a versão nova troca por 700
+const pago = await cobrarPreco(pedido, preco);
+await sleep(3 * DIA);
+return pago === preco;
+```
+
+A Propagação de constantes tira `preco` do Checkpoint (Seção 7.7), e o Stack map das duas versões é o mesmo. Uma execução que pagou 500 e estava na espera retoma comparando com 700 e devolve `false`, embora cada versão, do começo ao fim, devolva `true`. É a mesma propriedade que deixa corrigir o código de uma execução em andamento, vista pelo lado ruim: o que vem depois do Ponto de suspensão é sempre o da versão nova. O Replay para com `ReplayDivergenceError` no mesmo caso, porque compara os argumentos do Step. Se o valor precisa ser o do início da execução, ele tem de vir de um parâmetro ou do retorno de um Step, que a análise não considera constantes.
+
 ### 7.9 Arquivos mistos: o modo `--islands` (Entrega 4)
 
 Um Step de verdade usa SDKs, classes, closures e tudo o que o Dormant deixa de fora. Com `--islands`, os Steps são escritos em TypeScript livre, no mesmo arquivo dos Workflows. O Dormant compila só os Workflows, e o `tsc` compila o arquivo inteiro, sem nenhuma alteração:
@@ -815,7 +828,7 @@ O censo não tenta descobrir se a string é uma diretiva fora do lugar ou um val
 
 O último caso é o único que olha para textos parecidos. São ignorados maiúsculas, espaços e pontuação, e é aceita como engano uma letra trocada, a mais, a menos ou fora de ordem. Diretivas de outras ferramentas, como `"use strict"` e `"use client"`, ficam longe o bastante e passam. Um Step sem `export` e uma chave que não fecha também são erros.
 
-**O que um Workflow enxerga.** Os Steps e o prelúdio. Uma função comum do arquivo é TypeScript, cuja pureza o verificador não conhece, e chamá-la é erro. O prelúdio é só do compilador: para o `tsc`, o arquivo declara os tipos e nomes que usa (`type int = number;`, `declare function sleep(ms: int): Promise<void>;`), e os Steps não o têm em execução.
+**O que um Workflow enxerga.** Os Steps e o prelúdio. Uma função comum do arquivo é TypeScript, cuja pureza o verificador não conhece, e chamá-la é erro. O prelúdio é só do compilador: para o `tsc`, o arquivo declara os tipos e nomes que usa (`type int = number;`, `declare function sleep(ms: int): Promise<void>;`), e os Steps não o têm em execução. Se um Workflow usa um nome do prelúdio e o arquivo tem outra coisa com esse nome (uma função, uma variável de topo ou um `import`), o `build` recusa: o mesmo texto quereria dizer uma coisa para o `tsc` e outra para o Dormant. O que é só declaração (`declare`, `import type`) não conta, e os Steps podem ter o `sleep` deles se nenhum Workflow usa o do prelúdio.
 
 **A fronteira.** Para o `tsc`, `int` é `number`, e um `as any` deixa passar qualquer coisa. O Runtime confere então o retorno de cada Step externo contra o tipo declarado, elemento por elemento, antes que ele chegue ao Workflow:
 
@@ -828,7 +841,7 @@ app.dormant.js: o Step `cotar` devolveu um valor fora do tipo declarado, `int[]`
 | `int` | Inteiro finito. `NaN`, que um cálculo do Dormant pode produzir, aqui é recusado: vindo de um Step, é quase sempre um engano |
 | `float` | Qualquer número |
 | `string` | String sem metade de um par de surrogates |
-| `T[]` | Um array de verdade, sem buracos, com todos os elementos do tipo `T` |
+| `T[]` | Um array de verdade, sem buracos, com todos os elementos do tipo `T`. É lido pela posição, e não pelo iterador |
 | `void` | Qualquer valor, que é descartado. Em TypeScript, `void` diz que quem chama não deve usar o retorno, e não que ele é `undefined` |
 
 O valor recusado encerra com código `1`, e o Step continua pendente no Checkpoint. Como o Step já executou, retomar repete o efeito dele. O mesmo acontece se o Step lança um erro ou devolve uma Promise que nunca se resolve. Nesse último caso o Node desistiria sozinho, com o código `13`; o módulo gerado percebe que não há mais nada em andamento no processo, cita o Step e sai com `1`. Se algo continua em andamento, como um `setInterval`, não há como saber que o Step parou, e o processo espera. As listas são copiadas nos dois sentidos: o que o Step alterar numa lista que recebeu ou devolveu não chega ao Workflow nem ao Checkpoint.
