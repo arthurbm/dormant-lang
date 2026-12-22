@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use crate::codegen::{Metadata, StackMap, StepSignature, SuspensionKind};
+use crate::ty::Ty;
 
 /// Lê o conteúdo de um `metadata.json`. O `Err` explica por que o texto não é
 /// um que o `dormant build` gravaria. Só a formatação e a ordem das chaves
@@ -38,22 +39,11 @@ fn check_point(point: &StackMap) -> Result<(), String> {
     if (point.kind == SuspensionKind::Step) != point.step.is_some() {
         return Err("`kind` e `step` não combinam".to_string());
     }
-    let signature = point.step.iter();
-    let types = signature.flat_map(|step| step.params.iter().chain([&step.return_type]));
-    if let Some(ty) = types.chain(point.vars.values()).find(|ty| !is_type(ty)) {
-        return Err(format!("`{ty}` não é um tipo"));
-    }
     let digest = point.stack_map_hash.strip_prefix("sha256:");
     if !digest.is_some_and(|hex| hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit())) {
         return Err("`stackMapHash` não é um hash".to_string());
     }
     Ok(())
-}
-
-/// Se o texto é um dos que [`Ty`](crate::Ty) escreve.
-fn is_type(text: &str) -> bool {
-    let scalar = text.trim_end_matches("[]");
-    matches!(scalar, "int" | "float" | "boolean" | "string" | "void")
 }
 
 /// O resultado de [`compare`].
@@ -86,20 +76,20 @@ pub enum Change<'a> {
     /// Um Step virou `sleep`, ou o contrário. `None` é o `sleep`.
     Kind(Option<&'a StepSignature>, Option<&'a StepSignature>),
     StepName(&'a str, &'a str),
-    StepParams(&'a [String], &'a [String]),
-    StepReturnType(&'a str, &'a str),
+    StepParams(&'a [Ty], &'a [Ty]),
+    StepReturnType(&'a Ty, &'a Ty),
     VarAdded {
         name: &'a str,
-        ty: &'a str,
+        ty: &'a Ty,
     },
     VarRemoved {
         name: &'a str,
-        ty: &'a str,
+        ty: &'a Ty,
     },
     VarType {
         name: &'a str,
-        old: &'a str,
-        new: &'a str,
+        old: &'a Ty,
+        new: &'a Ty,
     },
     /// O hash é outro, e nenhum campo mudou.
     OnlyHash,
@@ -235,8 +225,8 @@ impl fmt::Display for Change<'_> {
             Change::StepParams(old, new) => write!(
                 f,
                 "os tipos dos parâmetros do Step mudaram: eram `({})`, agora são `({})`",
-                old.join(", "),
-                new.join(", ")
+                types(old),
+                types(new)
             ),
             Change::StepReturnType(old, new) => write!(
                 f,
@@ -264,6 +254,12 @@ impl fmt::Display for Change<'_> {
             ),
         }
     }
+}
+
+/// Os tipos separados por vírgula.
+fn types(types: &[Ty]) -> String {
+    let types: Vec<_> = types.iter().map(Ty::to_string).collect();
+    types.join(", ")
 }
 
 /// O que um Ponto de suspensão espera: um Step, pelo nome, ou um `sleep`.

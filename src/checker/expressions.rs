@@ -12,12 +12,19 @@ use std::fmt;
 
 use crate::ast;
 use crate::checker::names::{self, Prelude};
-use crate::checker::signatures::Role;
+use crate::checker::signatures::{Function, Role};
 use crate::checker::{Checked, Checker, Reported, all, escapes};
+use crate::operators::SourceOp;
 use crate::ty::Ty;
-use crate::typed::{BinaryOp, Expr, ExprKind, LogicalOp, Purity, UnaryOp};
+use crate::typed::{BinaryOp, Expr, ExprKind, Purity, UnaryOp};
 
 pub const WORKFLOW_CALL: &str = "Workflow não pode ser chamado por outra função";
+
+/// O alvo de uma chamada.
+pub enum Callee<'a> {
+    Prelude(Prelude),
+    Function(&'a Function<'a>),
+}
 
 /// Uma expressão verificada, com os literais de lista ainda por tipar.
 pub enum Draft {
@@ -214,14 +221,18 @@ impl<'a> Checker<'a> {
 
     fn unary(&mut self, op: ast::UnaryOp, operand: &ast::Expr) -> Checked<(ExprKind, Ty)> {
         let (op, operand) = match op {
-            ast::UnaryOp::Not => (UnaryOp::Not, self.expect(operand, &Ty::Bool, "!")?),
+            ast::UnaryOp::Not => {
+                let op = UnaryOp::Not;
+                (op, self.expect(operand, &Ty::Bool, op.symbol())?)
+            }
             ast::UnaryOp::Neg => {
-                let operand = self.infer(operand, "-")?;
+                let op = UnaryOp::Neg;
+                let operand = self.infer(operand, op.symbol())?;
                 if !is_numeric(&operand.ty) {
                     let message = format!("esperava um número, encontrou `{}`", operand.ty);
-                    return Err(self.error("-", message));
+                    return Err(self.error(op.symbol(), message));
                 }
-                (UnaryOp::Neg, operand)
+                (op, operand)
             }
         };
         let ty = operand.ty.clone();
@@ -235,32 +246,27 @@ impl<'a> Checker<'a> {
         lhs: &ast::Expr,
         rhs: &ast::Expr,
     ) -> Checked<(ExprKind, Ty)> {
-        use ast::BinaryOp as Op;
-        let symbol = operator_text(op);
-
-        let logical = match op {
-            Op::And => Some(LogicalOp::And),
-            Op::Or => Some(LogicalOp::Or),
-            _ => None,
+        use BinaryOp as Op;
+        let op = match SourceOp::from(op) {
+            SourceOp::Binary(op) => op,
+            SourceOp::Logical(op) => {
+                let lhs = self.expect(lhs, &Ty::Bool, op.symbol());
+                let rhs = self.expect(rhs, &Ty::Bool, op.symbol());
+                let (lhs, rhs) = (Box::new(lhs?), Box::new(rhs?));
+                return Ok((ExprKind::Logical { op, lhs, rhs }, Ty::Bool));
+            }
         };
-        if let Some(op) = logical {
-            let lhs = self.expect(lhs, &Ty::Bool, symbol);
-            let rhs = self.expect(rhs, &Ty::Bool, symbol);
-            let (lhs, rhs) = (Box::new(lhs?), Box::new(rhs?));
-            return Ok((ExprKind::Logical { op, lhs, rhs }, Ty::Bool));
-        }
-
+        let symbol = op.symbol();
         let lhs = self.infer(lhs, symbol);
         let rhs = self.infer(rhs, symbol);
         let (lhs, rhs) = (lhs?, rhs?);
         let types = format!("`{}` e `{}`", lhs.ty, rhs.ty);
         let numeric = is_numeric(&lhs.ty) && is_numeric(&rhs.ty);
         // `None` no tipo do resultado: o mesmo dos operandos.
-        let (op, result) = match op {
-            Op::Add if numeric => (BinaryOp::Add, None),
+        let result = match op {
+            Op::Add | Op::Sub | Op::Mul | Op::Rem if numeric => None,
             Op::Add if can_concat(&lhs.ty, &rhs.ty) => {
-                let (lhs, rhs) = (Box::new(lhs), Box::new(rhs));
-                let op = BinaryOp::Concat;
+                let (op, lhs, rhs) = (Op::Concat, Box::new(lhs), Box::new(rhs));
                 return Ok((ExprKind::Binary { op, lhs, rhs }, Ty::Str));
             }
             Op::Add => {
@@ -269,19 +275,12 @@ impl<'a> Checker<'a> {
                 );
                 return Err(self.error(symbol, message));
             }
-            Op::Sub if numeric => (BinaryOp::Sub, None),
-            Op::Mul if numeric => (BinaryOp::Mul, None),
-            Op::Rem if numeric => (BinaryOp::Rem, None),
             Op::Div if numeric => {
                 let (lhs, rhs) = (Box::new(to_float(lhs)), Box::new(to_float(rhs)));
-                let op = BinaryOp::Div;
                 return Ok((ExprKind::Binary { op, lhs, rhs }, Ty::Float));
             }
-            Op::Lt if numeric => (BinaryOp::Lt, Some(Ty::Bool)),
-            Op::Le if numeric => (BinaryOp::Le, Some(Ty::Bool)),
-            Op::Gt if numeric => (BinaryOp::Gt, Some(Ty::Bool)),
-            Op::Ge if numeric => (BinaryOp::Ge, Some(Ty::Bool)),
-            Op::StrictEq | Op::StrictNe => {
+            Op::Lt | Op::Le | Op::Gt | Op::Ge if numeric => Some(Ty::Bool),
+            Op::Eq | Op::Ne => {
                 if matches!((&lhs.ty, &rhs.ty), (Ty::List(_), _) | (_, Ty::List(_))) {
                     let message = "lista não pode ser comparada: em JavaScript a igualdade \
                                    seria entre referências, e não entre os elementos";
@@ -292,18 +291,13 @@ impl<'a> Checker<'a> {
                     let message = format!("não dá para comparar {types}");
                     return Err(self.error(symbol, message));
                 }
-                let op = if op == Op::StrictEq {
-                    BinaryOp::Eq
-                } else {
-                    BinaryOp::Ne
-                };
-                (op, Some(Ty::Bool))
+                Some(Ty::Bool)
             }
             Op::Sub | Op::Mul | Op::Div | Op::Rem | Op::Lt | Op::Le | Op::Gt | Op::Ge => {
                 let message = format!("esperava dois números, encontrou {types}");
                 return Err(self.error(symbol, message));
             }
-            Op::And | Op::Or => unreachable!("tratados acima"),
+            Op::Concat | Op::Idiv => unreachable!("não vêm de um operador do fonte"),
         };
         let (lhs, rhs) = if lhs.ty == rhs.ty {
             (lhs, rhs)
@@ -340,11 +334,9 @@ impl<'a> Checker<'a> {
             }
             _ => return Err(self.error("()", "só uma função, pelo nome, pode ser chamada")),
         };
-        if self.read(name)?.is_some() {
-            return Err(self.error(name, "é uma variável, e só funções podem ser chamadas"));
-        }
-        match names::prelude(name) {
-            Some(Prelude::Idiv) => {
+        let function = match self.resolve_callee(name)? {
+            Callee::Function(function) => function,
+            Callee::Prelude(Prelude::Idiv) => {
                 let params = [Some(Ty::Int), Some(Ty::Int)];
                 let mut args = self.args(name, &params, args)?.into_iter();
                 let (Some(lhs), Some(rhs)) = (args.next(), args.next()) else {
@@ -353,15 +345,10 @@ impl<'a> Checker<'a> {
                 let (op, lhs, rhs) = (BinaryOp::Idiv, Box::new(lhs), Box::new(rhs));
                 return Ok((ExprKind::Binary { op, lhs, rhs }, Ty::Int));
             }
-            Some(Prelude::Sleep) => return Err(self.call_without_await(name)),
-            Some(Prelude::Constant(_) | Prelude::Console) => {
+            Callee::Prelude(Prelude::Sleep) => return Err(self.call_without_await(name)),
+            Callee::Prelude(Prelude::Constant(_) | Prelude::Console) => {
                 return Err(self.error(name, "não é uma função"));
             }
-            None => {}
-        }
-        let functions = self.functions;
-        let Some(function) = functions.get(name) else {
-            return Err(self.undeclared(name, "função não declarada"));
         };
         match function.role {
             Role::Helper(Purity::Impure) if self.function.role == Role::Workflow => {
@@ -375,11 +362,26 @@ impl<'a> Checker<'a> {
             Role::Step => return Err(self.call_without_await(name)),
             Role::Workflow => return Err(self.error(name, WORKFLOW_CALL)),
         }
-        let params: Vec<_> = function.params.iter().map(|(_, ty)| ty.clone()).collect();
-        let args = self.args(name, &params, args)?;
+        let args = self.function_args(function, args)?;
         let ty = function.return_type.clone().ok_or(Reported)?;
         let helper = name.to_string();
         Ok((ExprKind::Call { helper, args }, ty))
+    }
+
+    /// Procura o alvo de uma chamada, com ou sem `await`. Quem chama decide o
+    /// que pode chamar.
+    pub fn resolve_callee(&mut self, name: &str) -> Checked<Callee<'a>> {
+        if self.read(name)?.is_some() {
+            return Err(self.error(name, "é uma variável, e só funções podem ser chamadas"));
+        }
+        if let Some(prelude) = names::prelude(name) {
+            return Ok(Callee::Prelude(prelude));
+        }
+        let functions = self.functions;
+        match functions.get(name) {
+            Some(function) => Ok(Callee::Function(function)),
+            None => Err(self.undeclared(name, "função não declarada")),
+        }
     }
 
     /// Um Step ou `sleep` chamado como se fosse uma função comum.
@@ -407,6 +409,12 @@ impl<'a> Checker<'a> {
         }
         let args = all(args.iter().map(|arg| self.infer(arg, "console.log")))?;
         Ok((ExprKind::Log(args), Ty::Void))
+    }
+
+    /// Confere os argumentos de uma função do arquivo.
+    pub fn function_args(&mut self, function: &Function, args: &[ast::Expr]) -> Checked<Vec<Expr>> {
+        let params: Vec<_> = function.params.iter().map(|(_, ty)| ty.clone()).collect();
+        self.args(function.name, &params, args)
     }
 
     /// Confere a quantidade e os tipos dos argumentos de `callee`.
@@ -465,23 +473,5 @@ pub fn callee_text(expr: &ast::Expr) -> String {
         ast::Expr::Ident(name) => name.clone(),
         ast::Expr::Member { object, property } => format!("{}.{property}", callee_text(object)),
         _ => String::new(),
-    }
-}
-
-fn operator_text(op: ast::BinaryOp) -> &'static str {
-    match op {
-        ast::BinaryOp::Or => "||",
-        ast::BinaryOp::And => "&&",
-        ast::BinaryOp::StrictEq => "===",
-        ast::BinaryOp::StrictNe => "!==",
-        ast::BinaryOp::Lt => "<",
-        ast::BinaryOp::Le => "<=",
-        ast::BinaryOp::Gt => ">",
-        ast::BinaryOp::Ge => ">=",
-        ast::BinaryOp::Add => "+",
-        ast::BinaryOp::Sub => "-",
-        ast::BinaryOp::Mul => "*",
-        ast::BinaryOp::Div => "/",
-        ast::BinaryOp::Rem => "%",
     }
 }

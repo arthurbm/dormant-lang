@@ -468,6 +468,8 @@ O corpo de um Step pode ser `Local` ou `External`. No segundo caso só a assinat
 | `MayTrap` | `while`, recursão, `idiv`, `%` ou indexação | Pode falhar ou não terminar: um Workflow pode chamá-la, mas o otimizador não pode removê-la |
 | `Impure` | `console.log` | Só Steps podem chamá-la |
 
+O verificador e o otimizador perguntam a mesma coisa em momentos diferentes: um classifica auxiliares, o outro decide se remove uma instrução. Quais operações podem falhar está escrito uma vez, em `src/operators.rs`, junto com o texto e o resultado de cada operador. Se fossem duas listas e um operador novo faltasse numa delas, a remoção de código morto apagaria um erro do programa.
+
 A classe depende também das funções chamadas, que podem chamar a primeira de volta. O cálculo é um **ponto fixo**: parte do que cada corpo chama diretamente e repete "eu alcanço o que elas alcançam" até nada mais mudar. Uma auxiliar que alcança a si mesma é recursiva, e a classe final é a pior entre as de tudo o que ela alcança.
 
 **Erros.** A AST não guarda posições, então um erro semântico é localizado pela função e pelo símbolo (``função `principal`: `console.log`: …``). O verificador relata todos os erros, na ordem do fonte. Uma declaração com erro deixa a variável marcada, e os usos dela não geram outros erros em cascata.
@@ -591,7 +593,7 @@ flowchart TB
     C -->|"não"| D["ReplayDivergenceError"]
 ```
 
-São conferidos a espécie, o `index`, o `suspensionId`, o nome, os argumentos, a duração e o tipo do resultado, além do cabeçalho. Argumentos se comparam por bits (Seção 7.3). Evento sobrando depois do `return` também é divergência. A mensagem cita a linha do log e os dois lados: `args de emitirFatura: o log tem [42,4700], o código atual pede [42,4900]`.
+São conferidos a espécie, o `index`, o `suspensionId`, o nome, os argumentos, a duração e o tipo do resultado, além do cabeçalho. Argumentos se comparam por bits (Seção 7.3). Evento sobrando depois do `return` também é divergência, e um `--fn` diferente do Workflow do log também, inclusive se o Workflow saiu do programa. Um `--fn` que não existe só é erro de uso (código `2`) quando ainda não há log. A mensagem cita a linha do log e os dois lados: `args de emitirFatura: o log tem [42,4700], o código atual pede [42,4900]`.
 
 **Quedas.** Uma queda no meio da escrita só estraga a última linha. Ao reabrir o log, uma última linha sem quebra e cortada é descartada; se só faltava a quebra, o evento é aproveitado. Uma linha completa e ilegível não vem de uma queda, e é divergência.
 
@@ -657,11 +659,11 @@ O número do estado pode mudar a cada compilação. Por isso o Checkpoint guarda
 
 `pending` é o que falta fazer: um Step, um `sleep` (com o instante absoluto de acordar, `wakeAt`) ou nada (`done`, com o retorno). A ordem é sempre a mesma: gravar o pendente, executar o efeito, avançar a máquina, gravar o próximo. Se o processo morre depois do efeito e antes da próxima gravação, a retomada repete o Step. A garantia é a mesma do Replay, pelo menos uma vez. As duas estratégias diferem no momento da gravação: o log do Replay registra um Step depois que ele conclui, e o Checkpoint registra antes de ele começar.
 
-A gravação escreve num arquivo ao lado, força o conteúdo para o disco e troca o nome (`rename`). O sistema de arquivos faz a troca de uma vez, e quem abre o Checkpoint encontra o antigo ou o novo, nunca um pedaço.
+A gravação escreve num arquivo ao lado, força o conteúdo para o disco e troca o nome (`rename`). O sistema de arquivos faz a troca de uma vez, e quem abre o Checkpoint encontra o antigo ou o novo, nunca um pedaço. O nome do arquivo ao lado é sorteado a cada gravação, para nunca coincidir com um que já exista, e ele é apagado se a gravação falhar. Se `--checkpoint` é um link simbólico, o Checkpoint é o alvo: tudo acontece no diretório dele, e o link continua no lugar.
 
 **Um caminho só.** Depois de gravar um Checkpoint, o Runtime continua a partir do que gravou, relido pelo mesmo código da retomada, e não do que estava na memória. Seguir em frente e retomar são assim a mesma operação.
 
-**Quando a retomada é recusada.** O arquivo pode ser de outro Workflow, de outra versão do programa, ou nem ser um Checkpoint. O Runtime confere, nesta ordem, o Workflow, a existência do ponto, o `stackMapHash`, e então cada variável e cada argumento contra os tipos declarados. Qualquer diferença encerra com código `1`, dizendo o campo, e o arquivo fica intacto. Num Checkpoint `done` não há o que retomar: a execução terminou, e a versão do código não importa mais. O Runtime confere só o Workflow e devolve o retorno como foi gravado, mesmo que a versão atual declare outro tipo. O codec descreve cada valor por si, e por isso dá para lê-lo sem saber o tipo.
+**Quando a retomada é recusada.** O arquivo pode ser de outro Workflow, de outra versão do programa, ou nem ser um Checkpoint. O Runtime confere, nesta ordem, o Workflow (que precisa ser o de `--fn` e ainda existir no programa), a existência do ponto, o `stackMapHash`, e então cada variável e cada argumento contra os tipos declarados. Qualquer diferença encerra com código `1`, dizendo o campo, e o arquivo fica intacto. Num Checkpoint `done` não há o que retomar: a execução terminou, e a versão do código não importa mais. O Runtime confere só o Workflow e devolve o retorno como foi gravado, mesmo que a versão atual declare outro tipo ou que o módulo do `tsc` (Seção 7.9) não exporte mais um Step. O codec descreve cada valor por si, e por isso dá para lê-lo sem saber o tipo.
 
 **A CLI.** O módulo gerado é também um programa, e recebe as opções de `dormant run` com `--checkpoint` no lugar de `--log`:
 
@@ -670,7 +672,7 @@ node out/invoice.js --fn cobrar --args '[42]' --checkpoint c.json --crash-after 
 node out/invoice.js --fn cobrar --checkpoint c.json   # continua do sleep
 ```
 
-Se o arquivo já existe, a execução é retomada e `--args` é ignorado. Outro módulo também pode importar `$program` e chamar `execute`, do Runtime, com o seu próprio armazenamento: um objeto com `load()` e `save(texto)`.
+Se o arquivo já existe, a execução é retomada e `--args` é ignorado. Um `--fn` que não existe no programa é erro de uso (código `2`) numa execução nova, e retomada recusada (código `1`) se já há um Checkpoint. Outro módulo também pode importar `$program` e chamar `execute`, do Runtime, com o seu próprio armazenamento: um objeto com `load()` e `save(texto)`.
 
 **Erros de execução.** `idiv`, `%` e indexação passam por funções do Runtime que conferem os operandos, com as mesmas mensagens do interpretador. A recursão usa a pilha do motor JavaScript, que tem limite menor que a do interpretador: no Node, alguns milhares de chamadas aninhadas. Passar dele também é erro de execução.
 
@@ -800,7 +802,18 @@ O módulo gerado vai ao lado do módulo do `tsc`, e por isso é chamado de **mó
 
 Para atravessar a água basta saber onde cada `{` fecha. O scanner reconhece comentários, strings e templates, com `${ }` aninhados, porque uma chave ou uma diretiva dentro deles é só texto.
 
-**O censo.** O perigo desse método é o silêncio: um Workflow com um engano na forma viraria água e sumiria da saída. Por isso toda diretiva do arquivo é conferida. Se ela não é o primeiro comando de uma função de topo (está numa arrow function, num método, numa função aninhada, num `export default` ou depois de outro comando), o arquivo é recusado. O mesmo vale para um Step sem `export`, uma diretiva com aspas simples ou sem `;`, e uma chave que não fecha. O texto `"use step"` usado como valor, como em `registrar("use step")`, não é uma diretiva.
+**O censo.** O perigo desse método é o silêncio: um Workflow com um engano na forma viraria água e sumiria da saída. Por isso todo literal de string do arquivo, com aspas simples ou duplas, cujo texto é exatamente `use workflow` ou `use step` precisa ser a diretiva de uma ilha. Se não é, o arquivo é recusado:
+
+| Caso | Exemplo |
+|---|---|
+| A diretiva não é o primeiro comando de uma função de topo | Numa arrow function, num método, numa função aninhada, num `export default` ou depois de outro comando |
+| A diretiva está incompleta | Com aspas simples, sem o `;`, ou seguida de outra coisa (`"use workflow", 1;`) |
+| O texto é um valor | `registrar("use step")`, `case "use step":`, um membro de enum |
+| O corpo de uma função de topo começa por algo muito parecido | `"use workflows"`, `"Use step"`, `"use worflow"` |
+
+O censo não tenta descobrir se a string é uma diretiva fora do lugar ou um valor. Um palpite errado esconderia um Workflow, e recusar um valor legítimo custa pouco: o texto entre crases (`` `use step` ``), dentro de outra string ou num comentário é livre. A regra vale também no corpo dos Steps e no dos Workflows.
+
+O último caso é o único que olha para textos parecidos. São ignorados maiúsculas, espaços e pontuação, e é aceita como engano uma letra trocada, a mais, a menos ou fora de ordem. Diretivas de outras ferramentas, como `"use strict"` e `"use client"`, ficam longe o bastante e passam. Um Step sem `export` e uma chave que não fecha também são erros.
 
 **O que um Workflow enxerga.** Os Steps e o prelúdio. Uma função comum do arquivo é TypeScript, cuja pureza o verificador não conhece, e chamá-la é erro. O prelúdio é só do compilador: para o `tsc`, o arquivo declara os tipos e nomes que usa (`type int = number;`, `declare function sleep(ms: int): Promise<void>;`), e os Steps não o têm em execução.
 
@@ -818,7 +831,7 @@ app.dormant.js: o Step `cotar` devolveu um valor fora do tipo declarado, `int[]`
 | `T[]` | Um array de verdade, sem buracos, com todos os elementos do tipo `T` |
 | `void` | Qualquer valor, que é descartado. Em TypeScript, `void` diz que quem chama não deve usar o retorno, e não que ele é `undefined` |
 
-O valor recusado encerra com código `1`, e o Step continua pendente no Checkpoint. Como o Step já executou, retomar repete o efeito dele. As listas são copiadas nos dois sentidos: o que o Step alterar numa lista que recebeu ou devolveu não chega ao Workflow nem ao Checkpoint.
+O valor recusado encerra com código `1`, e o Step continua pendente no Checkpoint. Como o Step já executou, retomar repete o efeito dele. O mesmo acontece se o Step lança um erro ou devolve uma Promise que nunca se resolve. Nesse último caso o Node desistiria sozinho, com o código `13`; o módulo gerado percebe que não há mais nada em andamento no processo, cita o Step e sai com `1`. Se algo continua em andamento, como um `setInterval`, não há como saber que o Step parou, e o processo espera. As listas são copiadas nos dois sentidos: o que o Step alterar numa lista que recebeu ou devolveu não chega ao Workflow nem ao Checkpoint.
 
 **Limitação: expressões regulares.** Saber se um `/` divide ou abre uma regex exige a gramática inteira do TypeScript, e o scanner trata todo `/` como símbolo. Uma regex com aspas, crases ou chaves desequilibradas (`/"/g`) desencontra a leitura. Em geral isso aparece como erro, e a mensagem cita as expressões regulares. Pode passar despercebido se o desencontro se desfizer adiante: uma regex com `/*` dentro, por exemplo, abre um comentário que acaba no próximo `*/`, e o que houver entre os dois some. A saída é escrever a regex com `new RegExp("...")` ou deixá-la noutro arquivo. O Effect set impresso por `dormant check --islands` mostra quais Workflows foram vistos.
 

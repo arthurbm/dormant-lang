@@ -4,9 +4,9 @@
 mod common;
 
 use std::fs;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
-use common::durable::{CRASHED, Finished, Replay, Run, TempPath};
+use common::durable::{CRASHED, Finished, Replay, Run, TempPath, now_ms};
 use serde_json::{Value as Json, json};
 
 const INVOICE: &str = "tests/fixtures/valid/invoice.ts";
@@ -22,14 +22,6 @@ fn events(run: &Run) -> Vec<Json> {
     text.lines()
         .map(|line| serde_json::from_str(line).unwrap())
         .collect()
-}
-
-/// Agora, em milissegundos desde 1970.
-fn now_ms() -> f64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as f64
 }
 
 #[test]
@@ -443,4 +435,51 @@ fn a_queda_conta_so_os_pontos_novos_deste_processo() {
     // Só falta um ponto: a segunda queda não chega a acontecer.
     let out = run.process(&["--crash-before", "2"]).expect_code(0);
     assert_eq!(out.stdout, "\"em atraso\"\n");
+}
+
+/// O mesmo contrato do Checkpoint: com um log, um Workflow que não é o dele é
+/// uma divergência, e não um engano na linha de comando.
+#[test]
+fn log_de_outro_workflow_ou_de_um_que_nao_existe_mais_e_divergencia() {
+    let source = |name: &str, params: &str| {
+        TempPath::with(
+            "program",
+            format!(
+                "export async function {name}({params}): Promise<int> {{ \"use workflow\"; return 1; }}"
+            ),
+        )
+    };
+    let old = source("antigo", "");
+    // Com outra aridade, para que a recusa venha do nome, e não de `--args`.
+    let new = source("novo", "x: int");
+    let (old, new) = (Replay::new(&old.0), Replay::new(&new.0));
+    let run = Run::new(&old, "antigo", "[]");
+    run.process(&[]).expect_code(0);
+    let log = log_text(&run);
+
+    for (function, mentions) in [
+        ("antigo", ["`antigo`", "não existe no código atual"]),
+        ("novo", ["antigo", "novo"]),
+        ("nove", ["antigo", "nove"]),
+    ] {
+        let other = Run::new(&new, function, "[]");
+        fs::write(&other.state.0, &log).unwrap();
+        let out = other.process(&[]).expect_code(1);
+        assert_eq!(out.stdout, "");
+        let start = "ReplayDivergenceError: linha 1 do log: workflow: ";
+        assert!(out.stderr.contains(start), "{}", out.stderr);
+        for mention in mentions {
+            assert!(out.stderr.contains(mention), "{}", out.stderr);
+        }
+        assert_eq!(log_text(&other), log);
+    }
+
+    // Um log vazio ou cortado no cabeçalho ainda não é de ninguém.
+    for text in ["", "{\"kind\":\"hea"] {
+        let other = Run::new(&new, "antigo", "[]");
+        fs::write(&other.state.0, text).unwrap();
+        let out = other.process(&[]).expect_code(2);
+        assert!(out.stderr.contains("não há um Workflow `antigo`"));
+        assert_eq!(log_text(&other), text);
+    }
 }

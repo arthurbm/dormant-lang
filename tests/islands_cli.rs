@@ -8,22 +8,13 @@ mod common;
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
+use common::cli::dormant;
 use common::durable::{Finished, Run, TempPath, crash_at_every_point};
 use common::snapshot::{Snapshot, TempDir};
 use serde_json::{Value as Json, json};
 
-const MIXED: &str = "tests/fixtures/islands/loja.ts";
-
-#[track_caller]
-fn dormant(args: &[&str]) -> Finished {
-    Finished::of(
-        Command::new(env!("CARGO_BIN_EXE_dormant"))
-            .args(args)
-            .current_dir(env!("CARGO_MANIFEST_DIR")),
-    )
-}
+const MIXED: &str = "tests/fixtures/islands/store.ts";
 
 /// Um diretório com o arquivo `name` dentro, e o caminho dele.
 fn source_file(name: &str, source: &str) -> (TempDir, PathBuf) {
@@ -52,9 +43,9 @@ fn check_imprime_o_effect_set_em_qualquer_posicao_da_flag() {
 #[test]
 fn sem_a_flag_o_arquivo_misto_continua_recusado() {
     let out = dormant(&["check", MIXED]).expect_code(1);
-    assert!(out.stderr.contains("loja.ts:"), "{}", out.stderr);
+    assert!(out.stderr.contains("store.ts:"), "{}", out.stderr);
     let out = dormant(&["parse", MIXED]).expect_code(1);
-    assert!(out.stderr.contains("loja.ts:"), "{}", out.stderr);
+    assert!(out.stderr.contains("store.ts:"), "{}", out.stderr);
 }
 
 #[test]
@@ -194,14 +185,14 @@ fn build_grava_o_modulo_irmao_e_nao_o_do_tsc() {
         names,
         [
             "dormant-runtime.js",
-            "loja.dormant.js",
-            "loja.metadata.json",
-            "package.json"
+            "package.json",
+            "store.dormant.js",
+            "store.metadata.json"
         ]
     );
     let module = fs::read_to_string(program.module()).unwrap();
     assert!(
-        module.contains("import * as $user from \"./loja.js\";\n"),
+        module.contains("import * as $user from \"./store.js\";\n"),
         "{module}"
     );
     assert!(
@@ -342,7 +333,7 @@ fn o_arquivo_misto_cai_e_retoma_em_cada_ponto() {
         export async function avisar(reserva) {{ log("avisar " + reserva); }}"#,
         serde_json::to_string(&diary.0).unwrap()
     );
-    fs::write(program.dir().join("loja.js"), user).unwrap();
+    fs::write(program.dir().join("store.js"), user).unwrap();
 
     let outputs = crash_at_every_point(&program, "comprar", r#"[["livro", "caneta"]]"#);
     assert_eq!(outputs, ["", "", "", "", "\"R-2: 4550\"\n"]);
@@ -531,4 +522,45 @@ fn modulo_do_tsc_sem_o_step_e_recusado_antes_de_comecar() {
         out.stderr
     );
     assert!(!run.state.0.exists());
+}
+
+/// O módulo do `tsc` só faz falta para quem ainda vai chamar um Step.
+#[test]
+fn uma_execucao_concluida_reabre_sem_os_steps() {
+    let program = sibling(STEPS, &steps_module("inteiro", "7"));
+    let done = Run::new(&program, "usarInteiro", "[]");
+    done.process(&[]).expect_code(0);
+    let stopped = Run::new(&program, "usarInteiro", "[]");
+    stopped.process(&["--crash-after", "1"]).expect_code(3);
+    let pending = fs::read_to_string(&stopped.state.0).unwrap();
+
+    fs::write(program.dir().join("app.js"), "export {};\n").unwrap();
+    assert_eq!(done.process(&[]).expect_code(0).stdout, "7\n");
+    let out = stopped.process(&[]).expect_code(1);
+    assert!(
+        out.stderr.contains("o módulo do `tsc` não exporta o Step"),
+        "{}",
+        out.stderr
+    );
+    assert_eq!(fs::read_to_string(&stopped.state.0).unwrap(), pending);
+}
+
+/// Sem nada em andamento, o Node desiste de uma Promise pendente e sai com 13.
+#[test]
+fn um_step_que_nunca_termina_sai_com_1_e_continua_pendente() {
+    let program = sibling(STEPS, &steps_module("inteiro", "new Promise(() => {})"));
+    let run = Run::new(&program, "usarInteiro", "[]");
+    let out = run.process(&[]).expect_code(1);
+    assert_eq!(out.stdout, "");
+    let expected = "app.dormant.js: o Step `inteiro` não terminou: ";
+    assert!(out.stderr.starts_with(expected), "{}", out.stderr);
+    assert_eq!(out.stderr.lines().count(), 1, "{}", out.stderr);
+    let checkpoint: Json =
+        serde_json::from_str(&fs::read_to_string(&run.state.0).unwrap()).unwrap();
+    assert_eq!(checkpoint["pending"]["name"], "inteiro");
+
+    // Um Step só demorado não é confundido com um parado.
+    let slow = "new Promise((resolve) => setTimeout(resolve, 50, 7))";
+    fs::write(program.dir().join("app.js"), steps_module("inteiro", slow)).unwrap();
+    assert_eq!(run.process(&[]).expect_code(0).stdout, "7\n");
 }

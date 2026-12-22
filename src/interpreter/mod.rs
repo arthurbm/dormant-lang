@@ -31,8 +31,8 @@ pub enum Crash {
 impl fmt::Display for Crash {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Crash::Before(n) => write!(f, "antes de gravar o ponto de suspensão {n}"),
-            Crash::After(n) => write!(f, "depois de gravar o ponto de suspensão {n}"),
+            Crash::Before(n) => write!(f, "antes de gravar o Ponto de suspensão {n}"),
+            Crash::After(n) => write!(f, "depois de gravar o Ponto de suspensão {n}"),
         }
     }
 }
@@ -101,6 +101,21 @@ impl From<ReplayDivergenceError> for RunError {
     fn from(err: ReplayDivergenceError) -> RunError {
         RunError::Divergence(err)
     }
+}
+
+/// O Workflow `name` do programa, ou `None` se ele não existe.
+///
+/// Se já há uma execução no log em `log`, ela precisa ser de `name`. Um
+/// Workflow que foi removido ou renomeado depois que a execução começou é uma
+/// divergência entre o log e o código, e não um nome errado.
+pub fn find_workflow<'p>(
+    program: &'p TypedProgram,
+    name: &str,
+    log: &Path,
+) -> Result<Option<&'p Workflow>, RunError> {
+    let workflow = program.workflow(name);
+    log::check_workflow(log, name, workflow.is_some())?;
+    Ok(workflow)
 }
 
 /// Executa `workflow` até o `return`, registrando cada Ponto de suspensão no

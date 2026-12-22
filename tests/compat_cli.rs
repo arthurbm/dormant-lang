@@ -8,8 +8,8 @@ mod common;
 
 use std::ffi::OsStr;
 use std::fs;
-use std::process::Command;
 
+use common::cli::dormant_command;
 use common::durable::{Finished, TempPath};
 use common::snapshot::{Snapshot, TempDir};
 use serde_json::{Value as Json, json};
@@ -17,12 +17,7 @@ use serde_json::{Value as Json, json};
 const INVOICE: &str = "tests/fixtures/valid/invoice.ts";
 
 fn compat<S: AsRef<OsStr>>(args: impl IntoIterator<Item = S>) -> Finished {
-    Finished::of(
-        Command::new(env!("CARGO_BIN_EXE_dormant"))
-            .current_dir(env!("CARGO_MANIFEST_DIR"))
-            .arg("compat")
-            .args(args),
-    )
+    Finished::of(dormant_command().arg("compat").args(args))
 }
 
 #[test]

@@ -1,23 +1,15 @@
 //! `dormant build` pela CLI: os arquivos gravados, os canais e os códigos de
 //! saída (issue #12).
 
+mod common;
+
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+
+use common::cli::dormant;
+use common::durable::Finished;
 
 const INVOICE: &str = "tests/fixtures/valid/invoice.ts";
-
-fn dormant(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_dormant"))
-        .args(args)
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .output()
-        .expect("o binário dormant deveria rodar")
-}
-
-fn stderr(out: &Output) -> String {
-    String::from_utf8_lossy(&out.stderr).into_owned()
-}
 
 /// Um diretório que ainda não existe, só deste teste.
 fn out_dir(test: &str) -> PathBuf {
@@ -29,9 +21,9 @@ fn out_dir(test: &str) -> PathBuf {
 }
 
 #[track_caller]
-fn assert_success(out: &Output) {
-    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr(out));
-    assert_eq!(stderr(out), "");
+fn assert_success(out: &Finished) {
+    assert_eq!(out.code, Some(0), "stderr: {}", out.stderr);
+    assert_eq!(out.stderr, "");
     assert!(out.stdout.is_empty());
 }
 
@@ -106,8 +98,8 @@ fn erro_no_programa_sai_com_1_e_nao_grava_nada() {
         ),
     ] {
         let out = dormant(&["build", path, "-o", dir.to_str().unwrap()]);
-        assert_eq!(out.status.code(), Some(1), "{path}");
-        assert!(stderr(&out).contains(message), "stderr: {}", stderr(&out));
+        assert_eq!(out.code, Some(1), "{path}");
+        assert!(out.stderr.contains(message), "stderr: {}", out.stderr);
         assert!(!dir.exists(), "{path}");
     }
 }
@@ -131,8 +123,8 @@ fn erros_de_uso_do_build_saem_com_2_e_imprimem_o_uso() {
     ];
     for args in cases {
         let out = dormant(args);
-        assert_eq!(out.status.code(), Some(2), "args: {args:?}");
-        let text = stderr(&out);
+        assert_eq!(out.code, Some(2), "args: {args:?}");
+        let text = out.stderr;
         for usage in [
             "uso: dormant parse <arquivo>",
             "     dormant build <arquivo.ts> -o <dir> [--emit-tac]",
@@ -189,11 +181,12 @@ fn build_nao_apaga_um_package_json_que_ja_existia() {
     for own in [r#"{ "name": "loja" }"#, "{ isto não é JSON"] {
         fs::write(&path, own).unwrap();
         let out = build();
-        assert_eq!(out.status.code(), Some(2));
+        assert_eq!(out.code, Some(2));
         assert!(
-            stderr(&out).contains(r#"package.json já existe e não tem "type": "module""#),
+            out.stderr
+                .contains(r#"package.json já existe e não tem "type": "module""#),
             "{}",
-            stderr(&out)
+            out.stderr
         );
         assert_eq!(fs::read_to_string(&path).unwrap(), own);
         assert!(!dir.join("invoice.js").exists());
@@ -212,11 +205,12 @@ fn fonte_com_o_nome_do_runtime_e_recusado() {
         "-o",
         dir.join("out").to_str().unwrap(),
     ]);
-    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(out.code, Some(2));
     assert!(
-        stderr(&out).contains("`dormant-runtime.js` é o nome do arquivo do Runtime"),
+        out.stderr
+            .contains("`dormant-runtime.js` é o nome do arquivo do Runtime"),
         "{}",
-        stderr(&out)
+        out.stderr
     );
     assert!(!dir.join("out").exists());
 }
@@ -234,11 +228,11 @@ fn build_nao_sobrescreve_o_proprio_fonte() {
         "-o",
         dir.to_str().unwrap(),
     ]);
-    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(out.code, Some(2));
     assert!(
-        stderr(&out).contains("sobrescreveria o próprio fonte"),
+        out.stderr.contains("sobrescreveria o próprio fonte"),
         "{}",
-        stderr(&out)
+        out.stderr
     );
     assert_eq!(fs::read_to_string(&source).unwrap(), before);
     assert!(!dir.join("dormant-runtime.js").exists());

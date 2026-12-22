@@ -11,8 +11,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use super::cli::dormant_command;
 use super::oracle::TIME_SCALE;
 
 /// O código de saída de uma queda simulada.
@@ -20,6 +21,14 @@ pub const CRASHED: i32 = 3;
 
 /// O tempo máximo de um processo de teste. Nenhum deles chega perto disso.
 const DEADLINE: Duration = Duration::from_secs(30);
+
+/// Agora, em milissegundos desde 1970, como o `wakeAt` de um `sleep`.
+pub fn now_ms() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as f64
+}
 
 /// Uma forma de executar Workflows que sobrevivem ao fim do processo.
 pub trait Executor {
@@ -45,9 +54,8 @@ impl Replay {
 
 impl Executor for Replay {
     fn command(&self, function: &str, args: &str, state: &Path) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_dormant"));
+        let mut command = dormant_command();
         command
-            .current_dir(env!("CARGO_MANIFEST_DIR"))
             .arg("run")
             .arg(&self.source)
             .args(["--fn", function, "--args", args, "--log"])

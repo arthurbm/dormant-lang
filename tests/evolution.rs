@@ -5,8 +5,8 @@
 mod common;
 
 use std::fs;
-use std::process::Command;
 
+use common::cli::dormant_command;
 use common::durable::{CRASHED, Executor, Finished, Replay, Run};
 use common::snapshot::Snapshot;
 
@@ -28,7 +28,7 @@ impl Pair {
 
     fn compat(&self) -> Finished {
         Finished::of(
-            Command::new(env!("CARGO_BIN_EXE_dormant"))
+            dormant_command()
                 .arg("compat")
                 .args([self.old.metadata(), self.new.metadata()]),
         )

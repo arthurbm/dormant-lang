@@ -5,10 +5,10 @@
 mod common;
 
 use std::fs;
+use std::os::unix::fs::symlink;
 use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
 
-use common::durable::{CRASHED, Finished, Run, TempPath};
+use common::durable::{CRASHED, Executor, Finished, Run, TempPath, now_ms};
 use common::node::node;
 use common::snapshot::{Snapshot, TempDir};
 use serde_json::{Value as Json, json};
@@ -22,14 +22,6 @@ fn checkpoint_text(run: &Run) -> String {
 
 fn checkpoint(run: &Run) -> Json {
     serde_json::from_str(&checkpoint_text(run)).unwrap()
-}
-
-/// Agora, em milissegundos desde 1970.
-fn now_ms() -> f64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as f64
 }
 
 /// A fatura derrubada logo depois de gravar o `n`-ésimo Ponto de suspensão.
@@ -247,7 +239,7 @@ fn queda_antes_de_um_sleep_nao_grava_a_hora_de_acordar() {
     let out = run.process(&["--crash-before", "3"]).expect_code(CRASHED);
     assert!(
         out.stderr
-            .contains("queda simulada antes de gravar o ponto de suspensão 3"),
+            .contains("queda simulada antes de gravar o Ponto de suspensão 3"),
         "{}",
         out.stderr
     );
@@ -295,6 +287,38 @@ fn checkpoint_de_outro_workflow_e_recusado() {
         // O ponto e o Stack map são iguais; só o Workflow é outro. Vale também
         // depois de concluído.
         assert_refused(&other, &checkpoint_text(&run), &["`um`", "`dois`"]);
+    }
+}
+
+/// Quem sai com 1 é a divergência entre o Checkpoint e o código. Sem
+/// Checkpoint, um nome que não existe é só um engano na linha de comando.
+#[test]
+fn checkpoint_de_um_workflow_que_nao_existe_mais_e_recusado() {
+    let before = Snapshot::build_source(
+        r#"export async function antigo(): Promise<int> { "use workflow"; await sleep(1); return 1; }"#,
+    );
+    let after = Snapshot::build_source(
+        r#"export async function novo(): Promise<int> { "use workflow"; await sleep(1); return 1; }"#,
+    );
+    let run = Run::new(&before, "antigo", "[]");
+    let removed = Run::new(&after, "antigo", "[]");
+    let renamed = Run::new(&after, "novo", "[]");
+    let typo = Run::new(&after, "nove", "[]");
+    for flags in [&["--crash-after", "1"][..], &[]] {
+        run.process(flags);
+        let text = checkpoint_text(&run);
+        let gone = ["retomada recusada", "`antigo`", "não existe nesta versão"];
+        assert_refused(&removed, &text, &gone);
+        assert_refused(&renamed, &text, &["`antigo`", "`novo`"]);
+        assert_refused(&typo, &text, &["`antigo`", "`nove`"]);
+    }
+
+    for function in ["antigo", "toString"] {
+        let fresh = Run::new(&after, function, "[]");
+        let out = fresh.process(&[]).expect_code(2);
+        let message = format!("não há um Workflow `{function}`");
+        assert!(out.stderr.contains(&message), "{}", out.stderr);
+        assert!(!fresh.state.0.exists());
     }
 }
 
@@ -448,9 +472,9 @@ fn se_o_checkpoint_nao_grava_o_step_nao_roda() {
         "#,
     );
     let dir = TempDir::new("dir");
-    let state = dir.0.join("c.json");
-    // Um diretório no lugar do arquivo temporário impede a gravação.
-    fs::create_dir(dir.0.join("c.json.tmp")).unwrap();
+    // O nome cabe no limite de 255 bytes do sistema, mas não sobra espaço para
+    // o do arquivo temporário ao lado.
+    let state = dir.0.join("c".repeat(250));
     let mut command = Command::new("node");
     command
         .arg(program.module())
@@ -465,21 +489,92 @@ fn se_o_checkpoint_nao_grava_o_step_nao_roda() {
     );
 }
 
+/// Os nomes dos arquivos em `dir`, em ordem.
+fn names_in(dir: &TempDir) -> Vec<String> {
+    let entries = fs::read_dir(&dir.0).unwrap();
+    let mut names: Vec<_> = entries
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+/// Roda a fatura com o Checkpoint em `state`.
+#[track_caller]
+fn bill_at(program: &Snapshot, state: &std::path::Path, flags: &[&str], code: i32) -> Finished {
+    let mut command = program.command("cobrar", "[42]", state);
+    command.args(flags).args(["--time-scale", "1000000000"]);
+    Finished::of(&mut command).expect_code(code)
+}
+
+/// O caminho do Checkpoint pode ser um link, até para um arquivo que ainda não
+/// existe. Quem é trocado é o alvo.
+#[test]
+fn o_checkpoint_pode_ser_um_link_simbolico() {
+    let program = Snapshot::build(INVOICE);
+    let (links, real) = (TempDir::new("links"), TempDir::new("real"));
+    let target = real.0.join("c.json");
+    let link = links.0.join("link.json");
+    // O segundo link é relativo ao diretório dele, e não ao do processo.
+    let hop = links.0.join("hop.json");
+    symlink("hop.json", &link).unwrap();
+    symlink(&target, &hop).unwrap();
+
+    bill_at(&program, &link, &["--crash-after", "2"], CRASHED);
+    let saved: Json = serde_json::from_str(&fs::read_to_string(&target).unwrap()).unwrap();
+    assert_eq!(saved["suspensionId"], 1);
+    let out = bill_at(&program, &link, &[], 0);
+    assert_eq!(out.stdout, format!("{REMINDER}\"em atraso\"\n"));
+    assert!(fs::read_to_string(&target).unwrap().contains("\"done\""));
+
+    assert!(link.is_symlink() && hop.is_symlink());
+    assert_eq!(names_in(&links), ["hop.json", "link.json"]);
+    assert_eq!(names_in(&real), ["c.json"]);
+}
+
+#[test]
+fn a_gravacao_nao_toca_num_arquivo_temporario_alheio() {
+    let program = Snapshot::build(INVOICE);
+    let dir = TempDir::new("dir");
+    fs::write(dir.0.join("c.json.tmp"), "de outra pessoa").unwrap();
+    bill_at(&program, &dir.0.join("c.json"), &[], 0);
+    assert_eq!(names_in(&dir), ["c.json", "c.json.tmp"]);
+    let other = fs::read_to_string(dir.0.join("c.json.tmp")).unwrap();
+    assert_eq!(other, "de outra pessoa");
+}
+
+/// Um diretório que aparece no lugar do Checkpoint faz falhar a troca de nome,
+/// depois de o temporário já estar escrito.
+#[test]
+fn uma_gravacao_que_falha_nao_deixa_lixo() {
+    let program = Snapshot::build(INVOICE);
+    let dir = TempDir::new("dir");
+    let script = format!(
+        r#"
+        import {{ mkdirSync }} from "node:fs";
+        import {{ fileStore }} from "file://{runtime}/dormant-runtime.js";
+        const path = {path};
+        const store = fileStore(path);
+        mkdirSync(path);
+        try {{ store.save("texto"); }} catch (err) {{ console.log(err.message.split(":")[0]); }}
+        "#,
+        runtime = program.dir().display(),
+        path = json!(dir.0.join("c.json")),
+    );
+    let mut command = node();
+    command.args(["--input-type=module", "--eval", &script]);
+    assert_eq!(
+        Finished::of(&mut command).expect_code(0).stdout,
+        "não consegui gravar o Checkpoint\n"
+    );
+    assert_eq!(names_in(&dir), ["c.json"]);
+}
+
 #[test]
 fn a_gravacao_nao_deixa_arquivo_temporario() {
     let program = Snapshot::build(INVOICE);
     let dir = TempDir::new("dir");
     let state = dir.0.join("c.json");
-    let mut command = Command::new("node");
-    command
-        .arg(program.module())
-        .args(["--fn", "cobrar", "--args", "[42]", "--crash-after", "2"])
-        .arg("--checkpoint")
-        .arg(&state);
-    Finished::of(&mut command).expect_code(CRASHED);
-    let names: Vec<_> = fs::read_dir(&dir.0)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name())
-        .collect();
-    assert_eq!(names, ["c.json"]);
+    bill_at(&program, &state, &["--crash-after", "2"], CRASHED);
+    assert_eq!(names_in(&dir), ["c.json"]);
 }

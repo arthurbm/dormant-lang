@@ -33,6 +33,8 @@ pub enum TokenKind<'a> {
     Template,
     /// O `${` de um template.
     Hole,
+    /// `++` ou `--`.
+    Increment,
     /// `=>`, separado do `>` que fecha um tipo genérico.
     Arrow,
     /// Qualquer outro símbolo, um caractere por vez.
@@ -60,7 +62,7 @@ enum Open {
     },
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct Lexer<'a> {
     source: &'a str,
     pos: usize,
@@ -83,12 +85,6 @@ impl<'a> Lexer<'a> {
     /// Quantas chaves e `${` estão abertos.
     pub fn depth(&self) -> usize {
         self.open.len()
-    }
-
-    /// Continua do byte `pos`, no nível superior do arquivo.
-    pub fn resume_at_top(&mut self, pos: usize) {
-        self.pos = pos;
-        self.open.clear();
     }
 
     fn rest(&self) -> &'a str {
@@ -130,6 +126,8 @@ impl<'a> Lexer<'a> {
                 Some(Open::Hole { template, .. }) => self.template(template)?,
             },
             '=' if self.eat(">") => TokenKind::Arrow,
+            '+' if self.eat("+") => TokenKind::Increment,
+            '-' if self.eat("-") => TokenKind::Increment,
             c if is_word_char(c) => {
                 let rest = self.rest();
                 self.pos += rest.find(|c| !is_word_char(c)).unwrap_or(rest.len());
