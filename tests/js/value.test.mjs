@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { decode, encode, formatLog, formatValue, idiv } from "../../runtime/value.js";
+import { decode, decodeAny, encode, formatLog, formatValue, idiv } from "../../runtime/value.js";
 
 const corpus = JSON.parse(
   readFileSync(new URL("../fixtures/values/corpus.json", import.meta.url), "utf8"),
@@ -18,6 +18,12 @@ for (const { type, json, canonical, format } of corpus.accepted) {
   });
 }
 
+for (const { json, canonical } of corpus.accepted) {
+  test(`aceita ${json} sem saber o tipo`, () => {
+    assert.equal(JSON.stringify(encode(decodeAny(JSON.parse(json)))), canonical ?? json);
+  });
+}
+
 for (const { type, json, error } of corpus.rejected) {
   test(`recusa ${json} como ${type}`, () => {
     assert.throws(() => decode(JSON.parse(json), type), { message: error });
@@ -27,6 +33,7 @@ for (const { type, json, error } of corpus.rejected) {
 for (const { type, json } of corpus.unrepresentable) {
   test(`recusa ${json}, que não descreve um valor`, () => {
     assert.throws(() => decode(JSON.parse(json), type), TypeError);
+    assert.throws(() => decodeAny(JSON.parse(json)), TypeError);
   });
 }
 

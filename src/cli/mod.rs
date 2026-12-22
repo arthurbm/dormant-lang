@@ -7,6 +7,7 @@
 
 pub mod build;
 pub mod check;
+pub mod compat;
 pub mod parse;
 pub mod run;
 
@@ -22,7 +23,8 @@ uso: dormant parse <arquivo>
      dormant check <arquivo.ts>
      dormant run <arquivo.ts> --fn <nome> --log <arquivo.jsonl> [--args '<json>']
                  [--time-scale <fator>] [--crash-after <n> | --crash-before <n>]
-     dormant build <arquivo.ts> -o <dir> [--emit-tac]";
+     dormant build <arquivo.ts> -o <dir> [--emit-tac]
+     dormant compat <antigo.metadata.json> <novo.metadata.json>";
 
 /// Código de saída para erro no programa: de sintaxe ou de semântica.
 pub const PROGRAM_ERROR: u8 = 1;

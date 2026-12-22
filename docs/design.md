@@ -661,7 +661,7 @@ A gravação escreve num arquivo ao lado, força o conteúdo para o disco e troc
 
 **Um caminho só.** Depois de gravar um Checkpoint, o Runtime continua a partir do que gravou, relido pelo mesmo código da retomada, e não do que estava na memória. Seguir em frente e retomar são assim a mesma operação.
 
-**Quando a retomada é recusada.** O arquivo pode ser de outro Workflow, de outra versão do programa, ou nem ser um Checkpoint. O Runtime confere, nesta ordem, o Workflow, a existência do ponto, o `stackMapHash`, e então cada variável e cada argumento contra os tipos declarados. Qualquer diferença encerra com código `1`, dizendo o campo, e o arquivo fica intacto. Num Checkpoint `done` não há o que retomar, e o hash não é conferido: a execução terminou, e a versão do código não importa mais.
+**Quando a retomada é recusada.** O arquivo pode ser de outro Workflow, de outra versão do programa, ou nem ser um Checkpoint. O Runtime confere, nesta ordem, o Workflow, a existência do ponto, o `stackMapHash`, e então cada variável e cada argumento contra os tipos declarados. Qualquer diferença encerra com código `1`, dizendo o campo, e o arquivo fica intacto. Num Checkpoint `done` não há o que retomar: a execução terminou, e a versão do código não importa mais. O Runtime confere só o Workflow e devolve o retorno como foi gravado, mesmo que a versão atual declare outro tipo. O codec descreve cada valor por si, e por isso dá para lê-lo sem saber o tipo.
 
 **A CLI.** O módulo gerado é também um programa, e recebe as opções de `dormant run` com `--checkpoint` no lugar de `--log`:
 
@@ -743,6 +743,33 @@ O `.tac` marca a classe das chamadas que não são puras, com `[pode falhar]` ou
 
 **O que muda na durabilidade.** O Stack map e o Effect set refinado são calculados depois dos três passes. Uma constante não atravessa mais o Ponto de suspensão, porque o código da retomada já a contém, e uma variável que só um código morto lia também não. No exemplo, `SIMULAR` sai do Checkpoint e `enviarCobranca` sai do Effect set refinado. A contrapartida é que ligar ou mudar uma otimização pode mudar o `stackMapHash` de um ponto, como qualquer edição do programa.
 
+### 7.8 Comparação entre versões (Entrega 4)
+
+`dormant compat` recebe o `metadata.json` da versão que está em produção e o da versão nova, e responde antes do deploy à pergunta que o Runtime faria na retomada. Para o exemplo da Seção 4.2, com o total calculado depois da espera:
+
+```text
+$ dormant compat antigo.metadata.json novo.metadata.json
+incompatível: Workflow `cobrar`, ponto #1 (`sleep`)
+  - `total: int` deixou de ser Variável viva, e o Checkpoint antigo ainda a guarda
+  - `valor: int` passou a ser Variável viva, e o Checkpoint antigo não a guarda
+os Checkpoints parados nos lugares acima não retomam na versão nova; os dos outros pontos, sim
+```
+
+**O hash decide, os campos explicam.** Cada ponto da versão antiga é comparado com o de mesmo `suspensionId` na nova. Quem dá o veredito é o `stackMapHash`, o mesmo valor que o Runtime confere, e assim os dois sempre concordam. O hash só diz que algo mudou. O motivo vem da comparação dos campos, e todos os motivos de um ponto são listados.
+
+| Situação | Resultado | Código |
+|---|---|---|
+| O Workflow ou o ponto antigo não existe na versão nova | incompatível | `1` |
+| O hash do ponto mudou: a espécie (Step ou `sleep`), o nome do Step, os tipos dos parâmetros, o tipo de retorno ou as Variáveis vivas | incompatível | `1` |
+| O hash mudou e os campos são os mesmos: arquivo editado ou gravado por outra versão do compilador | incompatível | `1` |
+| Os campos mudaram e o hash é o mesmo: arquivo editado | aviso | `0` |
+| Workflow ou ponto que só existe na versão nova | aviso | `0` |
+| Arquivo que não abre ou não é um `metadata.json` do Dormant | erro de uso | `2` |
+
+O diagnóstico e os avisos saem em `stderr`. Sem incompatibilidades, um resumo sai em `stdout`.
+
+**O que a comparação não vê.** O `suspensionId` é a posição do ponto no fonte. Um ponto inserido no meio desloca os seguintes, e cada um passa a ser comparado com o vizinho. Em geral isso aparece como incompatibilidade. Se os dois vizinhos têm o mesmo Stack map (dois `sleep`s seguidos com as mesmas Variáveis vivas, por exemplo), a comparação e o Runtime os aceitam, e a execução antiga retoma no ponto que ocupa aquela posição. O aviso de ponto novo é o sinal para conferir.
+
 ## 8. Escopo da primeira versão
 
 **Fora da primeira versão:**
@@ -769,7 +796,7 @@ O `.tac` marca a classe das chamadas que não são puras, com `[pode falhar]` ou
 - **Testes diferenciais** (`tests/differential.rs`)**:** o mesmo programa executado (a) como TypeScript comum no Node (o oráculo da Seção 7.3), (b) no interpretador do Dormant e (c) compilado; as saídas devem coincidir, com e sem reinícios. Erros de execução ficam fora do oráculo e são comparados só entre (b) e (c).
 - **Programas gerados** (`tests/opt_differential.rs`)**:** um gerador determinístico escreve 120 programas, com 1.800 execuções, e compara o interpretador, que não otimiza, com o JavaScript otimizado, inclusive nas mensagens de erro e na retomada a partir de cada Checkpoint. As execuções sem erro também passam pelo oráculo.
 - **Testes de retomada:** para cada ponto de suspensão de um programa, interromper a execução naquele ponto, retomar, e verificar que a saída final é a mesma de uma execução sem interrupções, tanto no replay quanto no snapshot.
-- **Testes de compatibilidade:** pares de versões de um mesmo Workflow, com os Pontos de suspensão que o diagnóstico deve apontar como incompatíveis (ou nenhum).
+- **Testes de compatibilidade** (`tests/evolution.rs` e `tests/compat_cli.rs`)**:** pares de versões de um mesmo Workflow, com os Pontos de suspensão que o diagnóstico deve apontar como incompatíveis (ou nenhum). Cada par também é executado: a versão antiga para em cada ponto, e o Runtime da nova precisa recusar exatamente os pontos que o `dormant compat` apontou.
 - **Testes do Effect set:** Steps em código que a propagação de constantes e a remoção de blocos inalcançáveis provam inalcançável saem do Effect set refinado; os demais permanecem.
 
 ## 10. Referências

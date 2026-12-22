@@ -13,6 +13,7 @@ fn main() -> ExitCode {
     match command.as_str() {
         "build" => cli::build::run(args),
         "check" => cli::check::run(args),
+        "compat" => cli::compat::run(args),
         "parse" => cli::parse::run(args),
         "run" => cli::run::run(args),
         _ => cli::usage_error(),

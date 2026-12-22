@@ -260,12 +260,7 @@ fn registry(out: &mut Writer, machines: &[Machine], steps: &[Function]) {
     out.open("export const $program = {");
     out.open("workflows: {");
     for machine in machines {
-        let Signature {
-            name,
-            params,
-            return_type,
-            ..
-        } = &machine.function.signature;
+        let Signature { name, params, .. } = &machine.function.signature;
         out.open(&format!("{}: {{", key(name)));
         out.line(&format!("run: {},", function_name(name)));
         let params = params.iter().map(|param| {
@@ -273,10 +268,6 @@ fn registry(out: &mut Writer, machines: &[Machine], steps: &[Function]) {
             format!("{{ name: {name}, type: {ty} }}")
         });
         out.line(&format!("params: [{}],", join(params)));
-        out.line(&format!(
-            "returnType: {},",
-            string(&return_type.to_string())
-        ));
         out.line(&format!("startState: {},", machine.start_state()));
         out.line("// Cada Ponto de suspensão, pelo `suspensionId`.");
         out.open("points: {");
