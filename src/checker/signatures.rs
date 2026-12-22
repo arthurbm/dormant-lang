@@ -182,6 +182,14 @@ fn return_type(
     Ok(ty)
 }
 
+/// O erro de um tipo que passa de [`Ty::MAX_DIMS`].
+pub fn too_many_dims() -> String {
+    format!(
+        "listas aninhadas demais: o limite é de {} níveis",
+        Ty::MAX_DIMS
+    )
+}
+
 /// Troca um tipo escrito no fonte pelo tipo canônico.
 pub fn resolve_type(
     ty: &ast::Type,
@@ -193,6 +201,7 @@ pub fn resolve_type(
         return Err(report("Promise", promise));
     };
     match Ty::scalar(name) {
+        Some(_) if *dims > Ty::MAX_DIMS => Err(report(name, &too_many_dims())),
         Some(ty) => Ok(ty.nested(*dims)),
         None if name == "Promise" => Err(report("Promise", promise)),
         None => Err(report(name, "tipo desconhecido")),

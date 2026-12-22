@@ -287,3 +287,23 @@ fn constantes_do_preludio_viram_literais_int() {
         );
     }
 }
+
+/// O log e o Checkpoint precisam ser lidos de volta, e o leitor de JSON limita
+/// o aninhamento.
+#[test]
+fn listas_aninhadas_demais_sao_recusadas() {
+    let param = |dims| format!("function f(x: int{}): void {{}}", "[]".repeat(dims));
+    let literal = |dims| {
+        let ty = "[]".repeat(dims);
+        format!("function f(x: int{ty}): void {{ const y = [x]; }}")
+    };
+    let check = |source: String| dormant::check_program(&dormant::parse_program(&source).unwrap());
+    assert!(check(param(64)).is_ok());
+    assert!(check(literal(63)).is_ok());
+    for (source, symbol) in [(param(65), "int"), (literal(64), "y")] {
+        let errors = check(source).unwrap_err();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].symbol, symbol);
+        assert!(errors[0].message.contains("o limite é de 64 níveis"));
+    }
+}

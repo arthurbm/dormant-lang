@@ -12,7 +12,7 @@ use std::fmt;
 
 use crate::ast;
 use crate::checker::names::{self, Prelude};
-use crate::checker::signatures::{Function, Role};
+use crate::checker::signatures::{self, Function, Role};
 use crate::checker::{Checked, Checker, Reported, all, escapes};
 use crate::operators::SourceOp;
 use crate::ty::Ty;
@@ -131,6 +131,9 @@ impl<'a> Checker<'a> {
             return Ok(expr);
         }
         match self.shape(&draft, symbol)?.known() {
+            Some(ty) if ty.dims() > Ty::MAX_DIMS => {
+                Err(self.error(symbol, signatures::too_many_dims()))
+            }
             Some(ty) => self.settle(draft, &ty, symbol),
             None => Err(self.error(
                 symbol,

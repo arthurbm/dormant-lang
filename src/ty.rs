@@ -21,6 +21,11 @@ pub enum Ty {
 }
 
 impl Ty {
+    /// Quantas listas um tipo pode ter uma dentro da outra. O log e o Checkpoint
+    /// são JSON, e quem os lê limita o aninhamento (o `serde_json`, a 128). Um
+    /// valor dentro deste limite sempre pode ser lido de volta.
+    pub const MAX_DIMS: usize = 64;
+
     const SCALARS: [Ty; 5] = [Ty::Int, Ty::Float, Ty::Bool, Ty::Str, Ty::Void];
 
     /// O tipo escalar com este nome no fonte.
@@ -31,6 +36,16 @@ impl Ty {
     /// `T[]`, `T[][]`…: este tipo dentro de `dims` listas.
     pub fn nested(self, dims: usize) -> Ty {
         (0..dims).fold(self, |element, _| Ty::List(Box::new(element)))
+    }
+
+    /// Quantas listas há em volta do escalar.
+    pub fn dims(&self) -> usize {
+        std::iter::successors(Some(self), |ty| match ty {
+            Ty::List(element) => Some(element),
+            _ => None,
+        })
+        .count()
+            - 1
     }
 }
 
@@ -62,8 +77,8 @@ impl<'de> Deserialize<'de> for Ty {
         let scalar = text.trim_end_matches("[]");
         let dims = (text.len() - scalar.len()) / "[]".len();
         match Ty::scalar(scalar) {
-            Some(ty) => Ok(ty.nested(dims)),
-            None => Err(de::Error::custom(format!("`{text}` não é um tipo"))),
+            Some(ty) if dims <= Ty::MAX_DIMS => Ok(ty.nested(dims)),
+            _ => Err(de::Error::custom(format!("`{text}` não é um tipo"))),
         }
     }
 }

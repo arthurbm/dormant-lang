@@ -6,7 +6,8 @@ mod common;
 use std::fs;
 use std::time::{Duration, Instant};
 
-use common::durable::{CRASHED, Finished, Replay, Run, TempPath, now_ms};
+use common::durable::{CRASHED, Finished, Replay, Run, TempPath, crash_at_every_point, now_ms};
+use common::snapshot::executors;
 use serde_json::{Value as Json, json};
 
 const INVOICE: &str = "tests/fixtures/valid/invoice.ts";
@@ -481,5 +482,29 @@ fn log_de_outro_workflow_ou_de_um_que_nao_existe_mais_e_divergencia() {
         let out = other.process(&[]).expect_code(2);
         assert!(out.stderr.contains("não há um Workflow `antigo`"));
         assert_eq!(log_text(&other), text);
+    }
+}
+
+/// O maior aninhamento que o verificador aceita, com o objeto que o codec põe
+/// no lugar de um `-0`, ainda pode ser lido do log e do Checkpoint.
+#[test]
+fn listas_no_limite_do_aninhamento_retomam() {
+    let ty = format!("float{}", "[]".repeat(64));
+    let source = TempPath::with(
+        "program",
+        format!(
+            "async function eco(x: {ty}): Promise<{ty}> {{ \"use step\"; return x; }}
+             export async function w(x: {ty}): Promise<{ty}> {{ \"use workflow\"; const y = await eco(x); await sleep(1); return y; }}"
+        ),
+    );
+    let value = format!(
+        "{}{{\"$dormant\":\"-0\"}}{}",
+        "[".repeat(64),
+        "]".repeat(64)
+    );
+    for (name, executor) in executors(&source.0) {
+        let args = format!("[{value}]");
+        let outputs = crash_at_every_point(&*executor, "w", &args);
+        assert_eq!(outputs, ["", "", &format!("{value}\n")], "{name}");
     }
 }
