@@ -5,18 +5,21 @@
 //! `clap`) trocaria a linha `uso: …` pelo formato dele, e essa linha faz parte
 //! do contrato da CLI.
 
+pub mod build;
 pub mod check;
 pub mod parse;
 
 use std::process::ExitCode;
 
+use dormant::TypedProgram;
 use dormant::ast::Program;
 
 /// Uma linha por subcomando. A primeira é literal: os testes da Entrega 2
 /// dependem dela.
 const USAGE: &str = "\
 uso: dormant parse <arquivo>
-     dormant check <arquivo.ts>";
+     dormant check <arquivo.ts>
+     dormant build <arquivo.ts> -o <dir> [--emit-tac]";
 
 /// Código de saída para erro no programa: de sintaxe ou de semântica.
 pub const PROGRAM_ERROR: u8 = 1;
@@ -38,6 +41,18 @@ pub fn load_program(path: &str) -> Result<Program, ExitCode> {
     })?;
     dormant::parse_program(&source).map_err(|err| {
         eprintln!("{path}:{err}");
+        ExitCode::from(PROGRAM_ERROR)
+    })
+}
+
+/// Lê, analisa e verifica um arquivo-fonte, com o mesmo contrato de
+/// [`load_program`].
+pub fn load_typed_program(path: &str) -> Result<TypedProgram, ExitCode> {
+    let program = load_program(path)?;
+    dormant::check_program(&program).map_err(|errors| {
+        for error in &errors {
+            eprintln!("{path}: {error}");
+        }
         ExitCode::from(PROGRAM_ERROR)
     })
 }
