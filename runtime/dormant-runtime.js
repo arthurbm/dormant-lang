@@ -7,7 +7,7 @@
 // O compilador grava em `<dir>/dormant-runtime.js` este arquivo com o texto de
 // `value.js` no lugar da linha abaixo, que precisa continuar igual à de
 // `src/codegen/runtime.rs`.
-import { decode, encode, formatLog, formatValue, idiv } from "./value.js";
+import { decode, decodeAny, encode, formatLog, formatValue, idiv } from "./value.js";
 import * as fs from "node:fs";
 import { basename, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -239,7 +239,9 @@ function readCheckpoint(program, name, text) {
   const workflow = program.workflows[name];
   const { suspensionId: id, pending } = json;
   if (pending.kind === "done") {
-    const result = readField(pending.result, workflow.returnType, "pending.result");
+    // A execução acabou, talvez em outra versão do programa, com outro tipo de
+    // retorno. Quem reabre recebe o valor como foi gravado.
+    const result = readField(pending.result, decodeAny, "pending.result");
     return { pending: { kind: "done", result } };
   }
 
@@ -270,7 +272,7 @@ function readVars(json, types) {
   }
   const vars = Object.entries(types).map(([key, type]) => {
     if (!Object.hasOwn(json, key)) throw corrupted("vars", `falta a variável \`${key}\``);
-    return [key, readField(json[key], type, `vars.${key}`)];
+    return [key, readField(json[key], ofType(type), `vars.${key}`)];
   });
   return Object.fromEntries(vars);
 }
@@ -280,7 +282,9 @@ function readPending(json, point, steps) {
   if (json.kind !== kind) {
     throw corrupted("pending.kind", `esperava "${kind}", veio ${JSON.stringify(json.kind)}`);
   }
-  if (kind === "sleep") return { kind, wakeAt: readField(json.wakeAt, "float", "pending.wakeAt") };
+  if (kind === "sleep") {
+    return { kind, wakeAt: readField(json.wakeAt, ofType("float"), "pending.wakeAt") };
+  }
 
   if (json.name !== point.step) {
     throw corrupted("pending.name", `esperava "${point.step}", veio ${JSON.stringify(json.name)}`);
@@ -290,18 +294,23 @@ function readPending(json, point, steps) {
     throw corrupted("pending.args", `esperava uma lista com ${params.length} argumento(s)`);
   }
   const args = params.map((type, index) =>
-    readField(json.args[index], type, `pending.args[${index}]`),
+    readField(json.args[index], ofType(type), `pending.args[${index}]`),
   );
   return { kind, name: json.name, args };
 }
 
-function readField(json, type, field) {
+// Lê um campo com `read`, que lança um erro se o valor não serve.
+function readField(json, read, field) {
   if (json === undefined) throw corrupted(field, "o campo falta");
   try {
-    return decode(json, type);
+    return read(json);
   } catch (err) {
     throw corrupted(field, err.message);
   }
+}
+
+function ofType(type) {
+  return (json) => decode(json, type);
 }
 
 function corrupted(field, message) {

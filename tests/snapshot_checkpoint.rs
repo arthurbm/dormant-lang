@@ -377,11 +377,18 @@ fn checkpoint_alterado_ou_corrompido_e_recusado_com_o_campo() {
             &["pending.wakeAt", "veio uma string"],
         ),
         (&done, "/pending/result", None, &["pending.result"]),
+        // O tipo pode ser o de outra versão, mas precisa ser um valor.
         (
             &done,
             "/pending/result",
-            Some(json!(1)),
-            &["pending.result", "esperava string, veio um número"],
+            Some(json!([1, null])),
+            &["pending.result", "em [1]: não é um valor do Dormant: null"],
+        ),
+        (
+            &done,
+            "/pending/result",
+            Some(json!({ "pago": true })),
+            &["pending.result", "não é um valor do Dormant: um objeto"],
         ),
     ];
     for (base, pointer, value, mentions) in cases {

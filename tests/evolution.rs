@@ -146,3 +146,31 @@ fn o_runtime_recusa_exatamente_os_pontos_que_o_compat_aponta() {
         }
     }
 }
+
+/// Acabou: não há o que retomar, e o Checkpoint não diz o tipo que o retorno
+/// tinha quando foi gravado.
+#[test]
+fn execucao_concluida_devolve_o_retorno_em_qualquer_versao() {
+    let version = |return_type: &str, value: &str| {
+        Snapshot::build_source(&format!(
+            r#"export async function cobrar(pedido: int): Promise<{return_type}> {{
+              "use workflow"; await sleep(1); return {value};
+            }}"#
+        ))
+    };
+    let results = [
+        ("string", r#""pago""#, "\"pago\"\n"),
+        ("int", "pedido", "42\n"),
+        ("float[]", "[0.5, -0.0]", "[0.5,{\"$dormant\":\"-0\"}]\n"),
+        ("boolean", "true", "true\n"),
+    ];
+    let new = version("int[][]", "[[pedido]]");
+    for (return_type, value, stdout) in results {
+        let old = version(return_type, value);
+        let finished = Run::new(&old, "cobrar", "[42]");
+        assert_eq!(finished.process(&[]).expect_code(0).stdout, stdout);
+        let reopened = Run::new(&new, "cobrar", "[42]");
+        fs::copy(&finished.state.0, &reopened.state.0).unwrap();
+        assert_eq!(reopened.process(&[]).expect_code(0).stdout, stdout);
+    }
+}

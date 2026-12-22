@@ -8,7 +8,7 @@ const RUNTIME: &str = include_str!("../../runtime/dormant-runtime.js");
 
 /// A linha com que o Runtime importa `value.js` no repositório.
 const VALUE_IMPORT: &str =
-    "import { decode, encode, formatLog, formatValue, idiv } from \"./value.js\";\n";
+    "import { decode, decodeAny, encode, formatLog, formatValue, idiv } from \"./value.js\";\n";
 
 /// O conteúdo de [`RUNTIME_FILE`].
 ///

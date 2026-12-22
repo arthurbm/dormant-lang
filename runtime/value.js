@@ -81,6 +81,26 @@ function decodeAt(json, type, path) {
   throw new TypeError(`${where}esperava ${type}, veio ${found}`);
 }
 
+// Lê um valor sem saber o tipo dele, para quando quem o gravou pode ter sido
+// outra versão do programa. Recusa com `TypeError` o que não é um valor, mas não
+// confere se os elementos de uma lista são do mesmo tipo.
+export function decodeAny(json) {
+  return decodeAnyAt(json, "");
+}
+
+function decodeAnyAt(json, path) {
+  if (Array.isArray(json)) {
+    return json.map((item, index) => decodeAnyAt(item, `${path}[${index}]`));
+  }
+  const marker = markerOf(json);
+  if (NUMBER_MARKERS.has(marker)) return NUMBER_MARKERS.get(marker);
+  if (marker === "void") return undefined;
+  if (typeof json === "boolean" || Number.isFinite(json)) return json;
+  if (typeof json === "string" && json.isWellFormed()) return json;
+  const where = path === "" ? "" : `em ${path}: `;
+  throw new TypeError(`${where}não é um valor do Dormant: ${describe(json)}`);
+}
+
 // O texto da marca, se `json` é um objeto marcado sem nenhuma outra chave.
 function markerOf(json) {
   if (typeof json !== "object" || json === null || Array.isArray(json)) return undefined;
