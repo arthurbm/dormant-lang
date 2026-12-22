@@ -14,5 +14,6 @@ Todo programa Dormant é TypeScript válido: workflows e steps são marcados pel
 
 ## Consequences
 
-- O nível 3 de compatibilidade restringe a semântica dos números: `int`/`float` não podem divergir do `number` do JS (ex.: `7 / 2`). A regra exata está pendente (proposta: `/` sempre devolve `float` e a divisão inteira é `idiv(a, b)` do prelúdio).
+- O nível 3 de compatibilidade fixa a semântica dos números. O operador `/` sempre devolve `float`, a divisão inteira fica em `idiv(a, b)` no prelúdio, valores `int` sofrem promoção implícita para `float` quando esperado e o interpretador opera em `f64` como o JavaScript (ver ADR 0006).
+- O modo opcional `--islands` (ADR 0006) permite misturar Steps escritos em TypeScript livre no mesmo arquivo sem alterar a gramática estrita da Entrega 2.
 - A mesma sintaxe serve para o caminho pós-semestre (um transform de TypeScript real), sem retrabalho.

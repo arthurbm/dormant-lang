@@ -32,17 +32,17 @@ _Avoid_: dump, imagem da memória
 Uma variável cujo valor ainda pode ser lido depois de um ponto do programa. Num Ponto de suspensão, as variáveis vivas são o conteúdo do Checkpoint.
 _Avoid_: estado vivo, variável ativa
 
-**Layout de Checkpoints**:
-A descrição dos Checkpoints que um Workflow pode gravar: para cada Ponto de suspensão, as variáveis vivas e seus tipos.
-_Avoid_: schema, formato do estado
+**Stack map**:
+A tabela que o compilador emite para cada Workflow: para cada Ponto de suspensão, as variáveis vivas e seus tipos. Descreve o conteúdo dos Checkpoints; o termo vem dos coletores de lixo e compiladores de runtime (como o LLVM), embora aqui os valores fiquem num Checkpoint, e não numa pilha.
+_Avoid_: Layout de Checkpoints, schema, formato do estado, continuation frame
 
 **Migração**:
-A conversão dos Checkpoints de execuções em andamento para o Layout de Checkpoints de uma nova versão do Workflow.
+A conversão dos Checkpoints de execuções em andamento para o Stack map de uma nova versão do Workflow.
 _Avoid_: upgrade
 
-**Manifesto de Steps**:
-O conjunto de Steps que um Workflow pode chamar e, portanto, o conjunto de efeitos colaterais que ele pode causar.
-_Avoid_: permissões, capacidades, allowlist
+**Effect set**:
+O conjunto de Steps que um Workflow pode chamar e, portanto, o conjunto de efeitos colaterais que ele pode causar (da literatura de *Type and Effect Systems*). É *conservador* no verificador e *refinado* depois das otimizações.
+_Avoid_: Manifesto de Steps, permissões, capacidades, allowlist
 
 ## Linguagem
 

@@ -106,7 +106,7 @@ sequenceDiagram
 | | **Replay** | **Snapshot** |
 |---|---|---|
 | Mudar o código com execuções em andamento | O código novo precisa reproduzir o histórico gravado pelo antigo: fixar cada execução na versão que a iniciou ou acumular *patches*; um erro só aparece na retomada | **O Checkpoint é dado**: o código novo só precisa saber continuar de cada estado com aquelas variáveis, e uma mudança incompatível é detectável em compilação (Seção 4.2) |
-| Determinismo do workflow | Obrigatório (o Vercel Workflow e o Code Mode do pi-durable o impõem com uma VM controlada) | **Não é exigido**: cada trecho executa uma única vez |
+| Determinismo do workflow | Obrigatório (o Vercel Workflow e o Code Mode do pi-durable o impõem com uma VM controlada) | **Não é exigido** no corpo do Workflow; em ambas as estratégias a garantia de execução dos Steps é *pelo menos uma vez* (*at-least-once*), pois uma falha entre o efeito externo e a gravação durável repete o Step |
 | Workflows que nunca terminam (um laço com `sleep`) | O histórico cresce sem limite e exige um recomeço explícito (ex.: *Continue-As-New* no Temporal) | Cada volta sobrescreve o Checkpoint |
 | Resultados grandes de Steps | Ficam no log e são recarregados em toda retomada | Saem do estado assim que deixam de estar vivos |
 | Custo de retomar | Cresce com o histórico, mas costuma ser pequeno perto da espera pelos Steps | Constante: carregar o Checkpoint |
@@ -165,7 +165,7 @@ Os itens 4 e 5 reaproveitam análises que o compilador já faz por causa dos ite
 
 ### 4.2 Compatibilidade entre versões
 
-O **Layout de Checkpoints** de um Workflow descreve, para cada Ponto de suspensão, quais variáveis estão vivas e com que tipos. É exatamente o que um Checkpoint daquele ponto contém. Uma execução parada num Ponto de suspensão pode ser retomada por uma nova versão do Workflow se, naquele ponto, as duas versões têm o mesmo layout. O que vem depois do ponto pode mudar livremente: o código novo só recebe as variáveis salvas.
+O **Stack map** de um Workflow descreve, para cada Ponto de suspensão, quais variáveis estão vivas e com que tipos (além da assinatura do Step esperado). É a especificação do que um Checkpoint daquele ponto contém. Uma execução parada num Ponto de suspensão pode ser retomada por uma nova versão do Workflow se, naquele ponto, as duas versões têm o mesmo Stack map. O que vem depois do ponto pode mudar livremente, pois o código novo só recebe as variáveis salvas.
 
 O exemplo da Seção 2 mostra o erro que esse diagnóstico pega. Suponha que uma nova versão de `cobrar` passe a calcular o total só depois da espera:
 
@@ -177,20 +177,20 @@ O exemplo da Seção 2 mostra o erro que esse diagnóstico pega. Suponha que uma
 
 Agora `valor` está viva no `sleep`, mas os Checkpoints gravados pela versão antiga nesse ponto contêm só `pedido` e `total`. Uma execução que estava dormindo retomaria sem `valor`. No pi-durable, que pede o checkpoint escrito à mão, esse é justamente o erro que só aparece depois de uma retomada. No Dormant, o compilador o aponta na hora:
 
-- junto com o JavaScript, o compilador emite o Layout de Checkpoints de cada Workflow, que fica versionado no repositório com o código;
-- ao recompilar, compara o layout novo com o anterior e diz quais Pontos de suspensão ficaram incompatíveis, e por quê (uma variável viva entrou ou saiu, um tipo mudou, um Ponto de suspensão foi inserido ou removido);
-- o Runtime grava no Checkpoint uma identificação do layout e, se ela não bater com a do código atual, recusa a retomada com um diagnóstico em vez de seguir com estado errado, como o Code Mode do pi-durable recusa um Replay quando a versão muda.
+- junto com o JavaScript, o compilador emite em `<arquivo>.metadata.json` o Stack map de cada Workflow, que fica versionado no repositório com o código;
+- ao recompilar, `dormant compat` compara o Stack map novo com o anterior por Ponto de suspensão (`suspensionId`) e aponta quais pontos antigos ficaram incompatíveis e por quê (uma variável viva entrou ou saiu, um tipo ou assinatura de Step mudou, ou um ponto antigo foi removido); pontos extras adicionados apenas no fim ou Workflows novos geram aviso não bloqueante;
+- o Runtime grava no Checkpoint o `suspensionId` estável e o `stackMapHash` daquele ponto; se o hash não bater com o do código atual, recusa a retomada com um diagnóstico em vez de seguir com estado errado, como o Code Mode do pi-durable recusa um Replay quando a versão muda.
 
 Na v1, a comparação é simples porque `await` só aparece no nível de comando do Workflow: os Pontos de suspensão formam uma sequência, e cada um é identificado pela posição e pelo que espera (qual Step, ou `sleep`). A v1 só **detecta** a incompatibilidade. Escrever a **Migração** que converte os Checkpoints antigos fica para depois ([ADR 0004](adr/0004-v1-scope-cuts.md)).
 
-### 4.3 Manifesto de Steps
+### 4.3 Effect set
 
-Como efeitos colaterais só ocorrem em Steps (regra 1 da Seção 6.2), o conjunto de Steps que um Workflow pode chamar é também o conjunto de efeitos que ele pode causar. O compilador emite esse conjunto, o **Manifesto de Steps**, junto com o código gerado.
+Como efeitos colaterais só ocorrem em Steps (regra 1 da Seção 6.2), o conjunto de Steps que um Workflow pode chamar é também o conjunto de efeitos latentes que ele pode causar (na linha de *Type and Effect Systems*). O compilador emite esse conjunto, o **Effect set**, em `<arquivo>.metadata.json` junto com o código gerado.
 
-O manifesto é calculado em duas etapas, uma em cada Entrega:
+O Effect set é calculado em duas etapas, uma em cada Entrega:
 
 - **Verificador de tipos (Entrega 3):** uma versão conservadora, com todos os Steps chamados no corpo do Workflow.
-- **Compilador (Entrega 4):** depois da propagação de constantes e da eliminação de código morto sobre o TAC, o manifesto é recalculado, e as chamadas que se provaram inalcançáveis saem dele.
+- **Compilador (Entrega 4):** depois da propagação de constantes, do dobramento de desvios e da remoção de blocos inalcançáveis sobre o TAC, o Effect set é recalculado sobre os `StepCall` alcançáveis, e as chamadas que se provaram inalcançáveis saem dele.
 
 ```ts
 export async function cobrar(pedido: int): Promise<string> {
@@ -203,17 +203,17 @@ export async function cobrar(pedido: int): Promise<string> {
 }
 ```
 
-O verificador lista `buscarValor` e `enviarCobranca`. Depois da propagação de constantes, o compilador sabe que o `if` sempre retorna, o DCE remove o resto, e o manifesto final fica só com `buscarValor`.
+O verificador lista `buscarValor` e `enviarCobranca`. Depois da propagação de constantes, o compilador sabe que o `if` sempre retorna, o DCE remove o resto, e o Effect set final fica só com `buscarValor`.
 
-O uso pretendido é a **aprovação antes de executar**. A tendência de 2025 e 2026 é que agentes de IA escrevam código para chamar ferramentas, em vez de chamá-las uma a uma (Code Mode da Cloudflare; "code execution with MCP" da Anthropic). Quando o código de orquestração é escrito por um modelo, uma pessoa ou um sistema hospedeiro pode revisar o manifesto e aprovar o Workflow uma vez, antes de rodar. Hoje, o Code Mode da Cloudflare pausa a execução a cada ferramenta marcada com `requiresApproval` e a retoma "through replay" ([`alternative-theses.md`](research/alternative-theses.md), tese F).
+O uso pretendido é a **aprovação antes de executar**. A tendência de 2025 e 2026 é que agentes de IA escrevam código para chamar ferramentas, em vez de chamá-las uma a uma (Code Mode da Cloudflare; "code execution with MCP" da Anthropic). Quando o código de orquestração é escrito por um modelo, uma pessoa ou um sistema hospedeiro pode revisar o Effect set e aprovar o Workflow uma vez, antes de rodar. Hoje, o Code Mode da Cloudflare pausa a execução a cada ferramenta marcada com `requiresApproval` e a retoma "through replay" ([`alternative-theses.md`](research/alternative-theses.md), tese F).
 
-O manifesto é uma aproximação conservadora: um Step que está nele pode nunca ser chamado, mas um Step que não está nele nunca é. Na v1 ele lista só *quais* Steps; não diz nada sobre os argumentos.
+O Effect set é uma aproximação conservadora: um Step que está nele pode nunca ser chamado, mas um Step que não está nele nunca é. Na v1 ele lista só *quais* Steps; não diz nada sobre os argumentos.
 
 ### 4.4 Resumo
 
 Em uma frase: *a ergonomia do Vercel Workflow (código linear) com a semântica do pi-durable (snapshot), e o compilador fazendo a ponte, inclusive entre versões do código.*
 
-**Fronteira com a durabilidade de agentes.** O Dormant não substitui a durabilidade do *loop* de um agente de IA (modelo → ferramenta → modelo). Ali o estado vivo já é dado serializado, a própria conversa, e ferramentas como o OpenCode 2 o tornam durável gravando o histórico num log de eventos e relendo-o ao retomar, sem análise de variáveis. O Dormant torna durável o **código que orquestra** agentes e etapas, cujo estado vive em variáveis locais (índices de laço, acumuladores, decisões de desvio, aprovações) e precisa ser descoberto pelo compilador. Quando esse código é escrito por um modelo, o Manifesto de Steps diz o que ele pode fazer antes de ele rodar.
+**Fronteira com a durabilidade de agentes.** O Dormant não substitui a durabilidade do *loop* de um agente de IA (modelo → ferramenta → modelo). Ali o estado vivo já é dado serializado, a própria conversa, e ferramentas como o OpenCode 2 o tornam durável gravando o histórico num log de eventos e relendo-o ao retomar, sem análise de variáveis. O Dormant torna durável o **código que orquestra** agentes e etapas, cujo estado vive em variáveis locais (índices de laço, acumuladores, decisões de desvio, aprovações) e precisa ser descoberto pelo compilador. Quando esse código é escrito por um modelo, o Effect set diz o que ele pode fazer antes de ele rodar.
 
 ## 5. Como o compilador faz isso
 
@@ -251,7 +251,9 @@ export const cobrar = workflow({
 });
 ```
 
-As otimizações clássicas ganham dois efeitos visíveis: a eliminação de código morto e a propagação de constantes **reduzem o conjunto de variáveis vivas**, e portanto o estado persistido em cada pausa, e **encolhem o Manifesto de Steps** (Seção 4.3).
+As otimizações clássicas ganham dois efeitos visíveis: a eliminação de código morto e a propagação de constantes **reduzem o conjunto de variáveis vivas**, e portanto o estado persistido em cada pausa, e **encolhem o Effect set** (Seção 4.3).
+
+Em cada Ponto de suspensão (`x = await f(a)`), o Checkpoint grava tanto as variáveis vivas (`LV_exit \ {x}`, usando o nome original do fonte) quanto a ação pendente (`pending: step { name, args } | sleep { wakeAt } | done { result }`) antes de disparar o efeito externo, garantindo retomada *at-least-once* mesmo se o processo cair com um Step em andamento ([ADR 0006](adr/0006-e3-e4-contracts-and-islands.md)).
 
 ### 5.1 O JavaScript é gerado a partir do TAC
 
@@ -292,7 +294,7 @@ while (true) {
 }
 ```
 
-A mesma variável `estado` é o que vai para o Checkpoint num Ponto de suspensão, junto com as variáveis vivas. Retomar é entrar no laço com `estado` e as variáveis lidos do Checkpoint: **um único mecanismo resolve os saltos e a retomada**. A alternativa, reconstruir `if` e `while` a partir dos saltos para gerar JavaScript legível, exige um algoritmo próprio, como o Relooper do Emscripten (um compilador de LLVM IR para JavaScript).
+O Checkpoint persiste um identificador estável do Ponto de suspensão (`suspensionId`) e o `stackMapHash` daquele ponto, junto com as variáveis vivas e a ação `pending`. Ao retomar, o código gerado traduz `suspensionId` para o `$state` da versão atual e entra no laço com as variáveis lidas do Checkpoint ([ADR 0006](adr/0006-e3-e4-contracts-and-islands.md)). A alternativa, reconstruir `if` e `while` a partir dos saltos para gerar JavaScript legível, exige um algoritmo próprio, como o Relooper do Emscripten (um compilador de LLVM IR para JavaScript).
 
 ## 6. A linguagem
 
@@ -304,7 +306,7 @@ Todo compilador envolve três linguagens com papéis diferentes. No Dormant:
 | **Implementação** (em que o compilador é escrito) | Rust |
 | **Alvo** (o que o compilador gera) | JavaScript: cada Workflow vira uma máquina de estados (um `switch` sobre o estado + Checkpoint com as variáveis vivas), executada por um Runtime mínimo em JavaScript que agenda os `sleep`s e persiste os Checkpoints, independente do motor JavaScript (Node, Deno, Bun) |
 
-Entre a fonte e o alvo fica o TAC: o caminho de compilação é Dormant → AST → TAC → otimizações e liveness → JavaScript. O interpretador não gera código; executa a AST diretamente.
+Entre a fonte e o alvo fica o TAC: o caminho de compilação é Dormant → AST → `TypedProgram` → TAC → otimizações e liveness → JavaScript. O interpretador não gera código; executa a árvore tipada (`TypedProgram`) diretamente.
 
 | Questão | Definição |
 |---|---|
@@ -329,17 +331,18 @@ A compatibilidade é buscada em três níveis:
 | **De tipos** | O `tsc` aceita o arquivo sem erros | Prelúdio com `type int = number`, `type float = number`, `sleep` etc. |
 | **Semântico** | Sem reinícios, executar como TypeScript comum num motor JavaScript dá o mesmo resultado | Base dos **testes diferenciais** (Seção 9) |
 
-Uma decisão em aberto decorre do terceiro nível: a semântica de `int` não pode divergir do `number` do JavaScript (por exemplo, em `7 / 2`). A proposta inicial é que `/` sempre produza `float`, com divisão inteira por uma função do prelúdio (`idiv`).
+Uma decisão fechada para preservar o terceiro nível envolve a semântica numérica e de operadores. O operador `/` sempre produz `float`, com divisão inteira fornecida por `idiv(a: int, b: int): int` no prelúdio. Valores `int` sofrem promoção implícita para `float` quando um `float` é esperado, o operador `+` aceita concatenação de `string` com escalares (`int`, `float`, `boolean`), e igualdade (`===`/`!==`) entre listas é proibida porque o JavaScript compara referências enquanto o Checkpoint em JSON serializa por valor.
 
 ### 6.2 Regras específicas do verificador de tipos
 
-Além das regras usuais (tipos de operadores, chamadas, retornos), o verificador impõe:
+Além das regras usuais (tipos de operadores, chamadas, imutabilidade de `const`, retorno obrigatório em funções não-`void` e rejeição de identificadores reservados do JavaScript), o verificador impõe:
 
-1. **Efeitos colaterais, inclusive I/O, apenas dentro de steps.** O corpo de um workflow só calcula e chama steps.
-2. **`await` apenas de steps e de `sleep`**, e apenas no nível de comando do workflow.
-3. **Tudo o que estiver vivo num ponto de suspensão deve ser serializável.** Na v1 todos os tipos são; a regra passa a ter efeito quando a linguagem crescer (Seção 8).
+1. **Efeitos colaterais, inclusive `console.log`, apenas dentro de Steps e de funções auxiliares impuras chamadas por eles.** A pureza das funções auxiliares é inferida por ponto fixo sobre o grafo de chamadas em três classes (`Pure`, `MayTrap` e `Impure`), e um Workflow só pode chamar auxiliares `Pure` ou `MayTrap` ([ADR 0006](adr/0006-e3-e4-contracts-and-islands.md)).
+2. **`await` apenas de Steps e de `sleep`**, na raiz de um comando de nível superior do Workflow (nunca dentro de `if`/`while` nem em subexpressões). Funções com `"use workflow"` ou `"use step"` precisam ser `async` e retornar `Promise<T>`, e chamar um Step sem `await` é erro estático.
+3. **Sem composição direta de Workflow chamando outro Workflow na v1**, mantendo uma máquina de estados por execução durável ([ADR 0004](adr/0004-v1-scope-cuts.md)).
+4. **Tudo o que estiver vivo num Ponto de suspensão deve ser serializável.** Na v1 todos os tipos de valor (`int`, `float`, `boolean`, `string` e listas) são; `Promise<T>` não é tipo de valor armazenável, e a regra passa a ter efeito mais amplo quando a linguagem crescer (Seção 8).
 
-Como consequência da regra 1, o verificador também calcula a versão conservadora do Manifesto de Steps de cada Workflow (Seção 4.3).
+Como consequência da regra 1, o verificador também calcula a versão conservadora do Effect set de cada Workflow (Seção 4.3).
 
 ## 7. Arquitetura
 
@@ -356,8 +359,8 @@ flowchart TB
     subgraph DU["Durabilidade"]
         direction LR
         LIV["Liveness nos pontos<br/>de suspensão"] --> GEN["Máquina de estados<br/>(JavaScript)"] --> RT["Runtime mínimo<br/>(Node, Deno ou Bun)"]
-        LIV --> CMP["Layout de Checkpoints<br/>e compatibilidade"]
-        MAN["Manifesto<br/>de Steps"]
+        LIV --> CMP["Stack map<br/>e compatibilidade"]
+        MAN["Effect set"]
     end
     FE -->|"AST tipada"| OP
     OP -->|"TAC otimizado"| DU
@@ -370,11 +373,11 @@ flowchart TB
 
   O custo é aprender Rust junto com os conceitos de compiladores, e ter duas linguagens no projeto: o compilador em Rust; o Runtime e o harness dos testes em JavaScript.
 - **Parser:** um **parser combinator** é uma função pequena que reconhece um pedaço da entrada (um número, uma palavra-chave) e se combina com outras em parsers maiores (sequência, alternativa, repetição), de modo que o parser tem a forma da gramática. O Dormant usa a biblioteca de combinators `nom`, a mesma do MiniC. Escrever combinators genéricos próprios em Rust exige funções que recebem e devolvem closures, com lifetimes nos tipos, a parte mais dura da linguagem para quem está começando.
-- **Interface:** no semestre, só uma CLI: `dormant build arquivo.ts` compila (Entrega 4), e `dormant parse arquivo.ts`, já implementado na Entrega 2, imprime a AST (Seção 7.1).
+- **Interface:** no semestre, uma CLI com cinco subcomandos: `dormant parse` (Entrega 2), `dormant check` e `dormant run` (Entrega 3), `dormant build -o <dir>` (com flag opcional `--islands`, ADR 0006) e `dormant compat` (Entrega 4).
 - **Alvo:** JavaScript gerado a partir do TAC otimizado (Seção 5.1), executado por um Runtime mínimo em JavaScript que agenda os `sleep`s, chama os Steps e persiste os Checkpoints. O Runtime acessa o armazenamento por uma interface pequena, então roda em qualquer motor JavaScript (Node, Deno, Bun). De reserva fica um segundo back-end sobre o mesmo TAC: bytecode próprio executado por uma VM em Rust (ADR 0005).
 - **TAC (código de três endereços):** cada instrução tem no máximo uma operação, o que torna explícitos os valores intermediários.
-- **CFG (grafo de fluxo de controle):** organiza o TAC em blocos básicos ligados pelos saltos possíveis. É sobre ele que rodam as análises de fluxo de dados (liveness, propagação de constantes).
-- **Saídas além do JavaScript:** para cada Workflow, o compilador emite o Layout de Checkpoints, que serve ao diagnóstico de compatibilidade entre versões, e o Manifesto de Steps (Seções 4.2 e 4.3).
+- **CFG (grafo de fluxo de controle):** organiza o TAC em blocos básicos ligados pelos saltos possíveis. É sobre ele que rodam as análises de fluxo de dados (liveness, propagação de constantes, expressões disponíveis).
+- **Saídas além do JavaScript:** para cada Workflow, o compilador emite `<arquivo>.metadata.json` contendo o Stack map, que serve ao diagnóstico de compatibilidade entre versões, e o Effect set (Seções 4.2 e 4.3).
 - **Fronteira entre a AST e o TAC:** a geração de TAC recebe a AST tipada do Dormant por uma interface estreita, sem depender do parser. É essa separação que permite, depois do semestre, alimentar a mesma análise com a AST de um transpilador (ver ADR 0005).
 
 ### 7.1 Organização do parser (Entrega 2)
@@ -414,6 +417,8 @@ As setas indicam quem chama quem; a tracejada é a única volta: `VarDecl` usa a
 **Fora da primeira versão:**
 
 - `await` dentro de laços ou blocos aninhados;
+- Workflow chamando outro Workflow (composição aninhada de Workflows);
+- igualdade (`===`/`!==`) entre listas e comparação ordenada (`<`/`>`) entre strings;
 - `try`/`catch`;
 - steps em paralelo (o `await` é uma pausa sequencial, não concorrência);
 - objetos e classes;
@@ -433,7 +438,7 @@ As setas indicam quem chama quem; a tracejada é a única volta: `VarDecl` usa a
 - **Testes diferenciais:** o mesmo programa executado (a) como TypeScript comum num motor JavaScript, (b) no interpretador do Dormant e (c) compilado; as saídas devem coincidir quando não há reinícios.
 - **Testes de retomada:** para cada ponto de suspensão de um programa, interromper a execução naquele ponto, retomar, e verificar que a saída final é a mesma de uma execução sem interrupções, tanto no replay quanto no snapshot.
 - **Testes de compatibilidade:** pares de versões de um mesmo Workflow, com os Pontos de suspensão que o diagnóstico deve apontar como incompatíveis (ou nenhum).
-- **Testes do Manifesto de Steps:** Steps em código que a propagação de constantes e o DCE provam inalcançável saem do manifesto final; os demais permanecem.
+- **Testes do Effect set:** Steps em código que a propagação de constantes e a remoção de blocos inalcançáveis provam inalcançável saem do Effect set refinado; os demais permanecem.
 
 ## 10. Referências
 

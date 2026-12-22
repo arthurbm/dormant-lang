@@ -1,0 +1,32 @@
+---
+status: accepted
+---
+
+# Contratos das Entregas 3 e 4 e modo `--islands`
+
+Registra as decisões de arquitetura que fecham o verificador de tipos, o interpretador com Replay, o back-end sobre TAC, o protocolo de Snapshot e a interoperabilidade opcional com o `tsc` no modo `--islands`. Atualiza os ADRs 0002, 0004 e 0005 nos pontos indicados abaixo.
+
+## Context
+
+Com o parser da Entrega 2 fechado e protegido por testes, as Entregas 3 e 4 precisam fixar fronteiras estáveis entre as fases do compilador. Decisões como a forma da AST tipada, a semântica numérica compartilhada com o JavaScript, o protocolo do Checkpoint diante de quedas e o suporte a Steps escritos em TypeScript arbitrário afetam vários módulos ao mesmo tempo e são custosas de reverter depois da implementação.
+
+## Decision
+
+1. **Árvore tipada elaborada (`TypedProgram`) separada de `src/ast.rs`.** O verificador transforma `ast::Program` em `TypedProgram` em duas passadas (coleta de assinaturas e verificação de corpos). A árvore elaborada resolve nomes de variáveis para identificadores internos únicos (evitando colisões de sombreamento no TAC), classifica funções em Workflow, Step e auxiliar, separa `StepBody::Local` e `StepBody::External`, converte `await` em comandos explícitos `StepCall` e `Sleep` com `suspensionId` atribuído em ordem de fonte, decodifica escapes de strings e substitui `Type::Named` por um universo canônico `Ty` sem `Promise` como tipo de valor. A AST da Entrega 2 e seus testes permanecem intactos.
+2. **Semântica numérica e codec unificado.** O operador `/` sempre produz `float`, a divisão inteira vive em `idiv(a: int, b: int): int` no prelúdio, valores `int` sofrem promoção implícita para `float` quando esperado e `+` aceita `string` com escalares (`int`, `float`, `boolean`). O interpretador e o dobramento de constantes usam `f64` com comparação por bits (`to_bits` com `NaN` canônico), evitando que `NaN != NaN` trave o ponto fixo do `solve_mfp` e mantendo paridade com o JavaScript. Divisão inteira por zero, resto por zero e acesso fora dos limites produzem erro definido nos dois back-ends e ficam declarados fora do oráculo diferencial. Um codec único serializa `NaN`, `Infinity`, `-Infinity`, `-0` e `void` tanto no log de Replay quanto nos Checkpoints.
+3. **Pureza em três classes.** Um ponto fixo sobre o grafo de chamadas classifica funções auxiliares em `Pure`, `MayTrap` (laços `while`, recursão, `idiv`, `%` e indexação) e `Impure` (`console.log`). Workflows só chamam auxiliares `Pure` ou `MayTrap`. A eliminação de código morto só remove instruções e chamadas `Pure`, preservando efeitos e possíveis erros ou não-terminação.
+4. **Protocolo de trampolim, Checkpoint atômico e *at-least-once*.** O JavaScript gerado para cada Workflow é uma função síncrona `($state, $vars, $resumeVal)` com `while (true) { switch ($state) { ... } }` usando identificadores internos com prefixo `$` (que não colidem com a sintaxe do Dormant) e uma tabela de mapeamento entre `suspensionId` estável e `$state`. O Runtime `async` executa Steps e `sleep`s por nome e grava atomicamente em JSON `{ workflow, suspensionId, stackMapHash, vars, pending }` antes de executar o efeito, em que `pending` tem três variantes (`step { name, args }`, `sleep { wakeAt }`, `done { result }`). As chaves de `vars` usam o nome do fonte (`LV_exit \ {dest}`). O `stackMapHash` é calculado por Ponto de suspensão (nome do Step, tipos dos parâmetros, tipo de retorno e Stack map próprio), permitindo editar trechos posteriores do Workflow sem invalidar Checkpoints parados antes. A garantia de execução de Steps é *pelo menos uma vez* (*at-least-once*) tanto no Replay quanto no Snapshot.
+5. **Vocabulário da literatura.** O projeto adota **Stack map** (tabela das Variáveis vivas e seus tipos por Ponto de suspensão) e **Effect set** (conjunto de Steps chamáveis por um Workflow, conservador na Entrega 3 e refinado após as otimizações na Entrega 4), emitidos juntos em `<arquivo>.metadata.json`.
+6. **Modo opcional `--islands` (Island Grammar com módulo irmão).** Em complemento ao ADR 0004 e ao ADR 0005, `dormant check --islands` e `dormant build --islands -o <dir>` usam um ponto de entrada separado (`parse_islands`) sobre os mesmos parsers `nom` da Entrega 2. Funções de topo com `"use workflow"` viram ilhas estritas com `cut` firme após a diretiva; funções exportadas com `"use step"` têm a assinatura verificada em tipos Dormant e o corpo pulado por chaves balanceadas (`StepBody::External`); o restante do arquivo é água ignorada, sujeita a um censo de diretivas que recusa `"use workflow"` ou `"use step"` fora de funções de topo. O `tsc` compila o arquivo `.ts` original intocado para `<dir>/<arquivo>.js`, e o Dormant emite o módulo irmão `<dir>/<arquivo>.dormant.js` que importa os Steps exportados e valida os valores na fronteira do Runtime. O `parse_program` da Entrega 2 continua estrito e inalterado, e `dormant run` recusa arquivos com Steps externos.
+
+## Considered Options
+
+- **Parametrizar `src/ast.rs` (`Expr<Ty>`) como no MiniC e no SmartTS.** Exigiria refatorar todos os construtores e testes da Entrega 2 e manteria na árvore construções que só existem antes da checagem (como `await` sobre expressão arbitrária e `Call` sobre expressão qualquer).
+- **Persistir o número do `case` do `switch` no Checkpoint.** Qualquer otimização ou inserção de bloco renumera os casos e corrompe retomadas ou gera falsas incompatibilidades.
+- **Usar a Compiler API do TypeScript (`ts.createSourceFile`) ou remontar texto do arquivo no modo misto.** A API mudou no TypeScript 7 e remontar texto entre dois compiladores introduz acoplamento frágil. A emissão de um módulo irmão mantém o `nom` como único parser do Dormant e deixa o `tsc` compilar o arquivo original sem modificação.
+
+## Consequences
+
+- O compilador passa a ter cinco subcomandos (`parse`, `check`, `run`, `build`, `compat`). O subcomando `build` exige `-o <dir>`, preservando os testes existentes da CLI da Entrega 2.
+- O mesmo algoritmo genérico `solve_mfp` resolve duas análises em quadrantes opostos do Monotone Framework sobre o CFG de TAC, Variáveis vivas (backward com união, gerando o Stack map) e Available Expressions (forward com interseção, alimentando CSE sem atravessar Pontos de suspensão).
+- O modo `--islands` entra como última fatia modular, depois de as Entregas 3 e 4 estarem completas e verificadas em arquivos 100% Dormant, mantendo a Entrega 2 isolada e intacta.
