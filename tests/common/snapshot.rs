@@ -48,6 +48,11 @@ impl Snapshot {
     pub fn module(&self) -> PathBuf {
         self.dir.0.join(format!("{}.js", self.stem))
     }
+
+    /// O arquivo com os Stack maps e os Effect sets.
+    pub fn metadata(&self) -> PathBuf {
+        self.dir.0.join(format!("{}.metadata.json", self.stem))
+    }
 }
 
 impl Executor for Snapshot {
