@@ -565,30 +565,35 @@ fn um_step_que_nunca_termina_sai_com_1_e_continua_pendente() {
     assert_eq!(run.process(&[]).expect_code(0).stdout, "7\n");
 }
 
-/// Um Step externo pode trocar o diretório do processo. O Checkpoint continua
-/// no caminho pedido, e o Step não repete.
+/// O módulo do usuário pode trocar o diretório do processo, ao ser carregado
+/// ou num Step. O Checkpoint continua no caminho pedido, e o Step não repete.
 #[test]
-fn trocar_o_diretorio_num_step_nao_muda_o_checkpoint_de_lugar() {
-    let program = sibling(
-        "export async function mover(): Promise<int> { \"use step\"; return 1; }
-         export async function w(): Promise<int> { \"use workflow\"; const x = await mover(); return x; }",
-        "export async function mover() { console.log('efeito'); process.chdir('outro'); return 42; }",
-    );
-    let dir = TempDir::new("cwd");
-    fs::create_dir(dir.0.join("outro")).unwrap();
-    let other = dir.0.join("outro/c.json");
-    fs::write(&other, "do usuário").unwrap();
-    let mut outputs = Vec::new();
-    for _ in 0..2 {
-        let mut command = program.command("w", "[]", Path::new("c.json"));
-        outputs.push(
-            Finished::of(command.current_dir(&dir.0))
-                .expect_code(0)
-                .stdout,
+fn trocar_de_diretorio_nao_muda_o_checkpoint_de_lugar() {
+    let step = |before: &str, inside: &str| {
+        format!(
+            "{before} export async function mover() {{ console.log('efeito'); {inside} return 42; }}"
+        )
+    };
+    let chdir = "process.chdir('outro');";
+    for module in [step("", chdir), step(chdir, "")] {
+        let program = sibling(
+            "export async function mover(): Promise<int> { \"use step\"; return 1; }
+             export async function w(): Promise<int> { \"use workflow\"; const x = await mover(); return x; }",
+            &module,
         );
+        let dir = TempDir::new("cwd");
+        fs::create_dir(dir.0.join("outro")).unwrap();
+        let other = dir.0.join("outro/c.json");
+        fs::write(&other, "do usuário").unwrap();
+        let mut outputs = Vec::new();
+        for _ in 0..2 {
+            let mut command = program.command("w", "[]", Path::new("c.json"));
+            let out = Finished::of(command.current_dir(&dir.0)).expect_code(0);
+            outputs.push(out.stdout);
+        }
+        assert_eq!(outputs, ["efeito\n42\n", "42\n"], "{module}");
+        assert_eq!(fs::read_to_string(&other).unwrap(), "do usuário");
     }
-    assert_eq!(outputs, ["efeito\n42\n", "42\n"]);
-    assert_eq!(fs::read_to_string(&other).unwrap(), "do usuário");
 }
 
 #[test]

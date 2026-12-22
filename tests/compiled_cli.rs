@@ -299,3 +299,22 @@ fn um_script_com_o_nome_do_modulo_sem_extensao_nao_roda_a_cli() {
         assert!(!state.0.exists());
     }
 }
+
+/// Em `node -e`, o `argv[1]` é um argumento de quem importa o módulo.
+#[test]
+fn importar_com_node_eval_nao_roda_a_cli() {
+    let program = Snapshot::build(INVOICE);
+    let module = program.module();
+    let script = format!(
+        "import \"file://{}\"; console.log(\"importado\");",
+        module.display()
+    );
+    for arg in [module.to_str().unwrap(), &"1".repeat(300)] {
+        for eval in ["-e", "--eval"] {
+            let mut command = node();
+            command.args(["--input-type=module", eval, &script, arg]);
+            let out = Finished::of(&mut command).expect_code(0);
+            assert_eq!(out.stdout, "importado\n");
+        }
+    }
+}

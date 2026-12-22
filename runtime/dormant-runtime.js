@@ -438,12 +438,12 @@ function linkTarget(path) {
 }
 
 // Guarda o Checkpoint num arquivo. Se `path` é um link simbólico, o Checkpoint
-// é o alvo dele.
-export function fileStore(path) {
+// é o alvo dele. Se é relativo, vale a partir de `directory`.
+export function fileStore(path, directory = process.cwd()) {
   // Um Step externo pode trocar o diretório do processo, e o Checkpoint não
   // pode mudar de lugar no meio da execução. O texto é só emendado, porque o
   // `path.resolve` apagaria `link/..` (ver `linkTarget`).
-  const file = isAbsolute(path) ? path : `${process.cwd()}/${path}`;
+  const file = isAbsolute(path) ? path : `${directory}/${path}`;
   return {
     load() {
       let bytes;
@@ -498,6 +498,10 @@ function removeQuietly(path) {
 // A CLI dos módulos gerados. As opções e as mensagens são as de `dormant run`
 // (`src/cli/run.rs`), com `--checkpoint` no lugar de `--log`.
 
+// O módulo gerado importa o Runtime antes do módulo do usuário, que pode trocar
+// o diretório do processo ao ser carregado.
+const START_DIRECTORY = process.cwd();
+
 const PROGRAM_ERROR = 1;
 const USAGE_ERROR = 2;
 const SIMULATED_CRASH = 3;
@@ -506,13 +510,21 @@ const SIMULATED_CRASH = 3;
 export function isEntryPoint(url) {
   const module = fileURLToPath(url);
   const [, script] = process.argv;
-  if (script === undefined) return false;
+  // Em `node -e`, o que vem depois do código é argumento, e não um script.
+  const evaluates = process.execArgv.some((arg) => /^(-e|-p|-pe|--eval|--print)(=|$)/.test(arg));
+  if (script === undefined || evaluates) return false;
   // O Node aceita o caminho sem a extensão, mas só a acrescenta se não há um
   // arquivo com o nome exato. O caminho do módulo já vem sem links.
-  const main = [script, `${script}.js`].find((path) =>
-    fs.statSync(path, { throwIfNoEntry: false })?.isFile(),
-  );
+  const main = [script, `${script}.js`].find(isFile);
   return main !== undefined && fs.realpathSync(main) === fs.realpathSync(module);
+}
+
+function isFile(path) {
+  try {
+    return fs.statSync(path).isFile();
+  } catch {
+    return false;
+  }
 }
 
 // Executa o que a linha de comando pede e encerra o processo.
@@ -532,7 +544,7 @@ async function runCommand(program, file, argv) {
   try {
     const { checkpoint, ...options } = parseOptions(argv);
     path = checkpoint;
-    const store = fileStore(path);
+    const store = fileStore(path, START_DIRECTORY);
     const result = await Promise.race([
       execute(program, { ...options, store }),
       stalledStep(store),
