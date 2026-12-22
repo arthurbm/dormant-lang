@@ -4,10 +4,10 @@
 //! tipos ([`ty`]), o verificador ([`checker`]), a árvore tipada que ele
 //! devolve ([`typed`]), os valores em tempo de execução ([`value`]), o
 //! interpretador com Replay ([`interpreter`]), o TAC ([`tac`]), o seu grafo de
-//! fluxo de controle ([`cfg`]), as análises de fluxo de dados ([`analysis`]), o
-//! que é gravado em disco ([`codegen`]) e a comparação entre versões
-//! ([`compat`]). O binário `dormant` (em `src/main.rs`) é uma camada fina sobre
-//! a biblioteca.
+//! fluxo de controle ([`cfg`]), as análises de fluxo de dados ([`analysis`]),
+//! as otimizações ([`opt`]), o que é gravado em disco ([`codegen`]) e a
+//! comparação entre versões ([`compat`]). O binário `dormant` (em
+//! `src/main.rs`) é uma camada fina sobre a biblioteca.
 
 pub mod analysis;
 pub mod ast;
@@ -16,6 +16,8 @@ pub mod checker;
 pub mod codegen;
 pub mod compat;
 pub mod interpreter;
+mod operators;
+pub mod opt;
 pub mod parser;
 pub mod tac;
 pub mod ty;

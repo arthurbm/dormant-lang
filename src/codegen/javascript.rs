@@ -16,8 +16,6 @@
 //! variáveis levam também o `VarId` (`$total_2`), porque o JavaScript gerado
 //! as declara todas no mesmo escopo, e o fonte pode ter duas com o mesmo nome.
 
-use std::collections::BTreeSet;
-
 use crate::cfg::{BlockId, Cfg};
 use crate::codegen::RUNTIME_FILE;
 use crate::codegen::metadata::{SuspensionPoint, suspension_points};
@@ -333,21 +331,9 @@ fn open_block(out: &mut Writer, function: &Function, id: BlockId) {
 /// que a própria função já declara. Uma otimização pode ter deixado variáveis
 /// sem uso, e elas não aparecem.
 fn declare_locals(out: &mut Writer, function: &Function, arity: usize) {
-    let mut used: BTreeSet<Local> = (0..function.signature.params.len())
-        .map(|index| Local::Var(VarId(index)))
-        .collect();
-    for block in &function.cfg.blocks {
-        let operands = block.instrs.iter().flat_map(Instr::operands);
-        for operand in operands.chain(block.terminator.operands()) {
-            if let Operand::Local(local) = operand {
-                used.insert(*local);
-            }
-        }
-        used.extend(block.instrs.iter().filter_map(Instr::dst));
-        used.extend(block.terminator.dst());
-    }
     let is_param = |local: &Local| matches!(local, Local::Var(VarId(index)) if *index < arity);
-    let names: Vec<_> = used
+    let names: Vec<_> = function
+        .used_locals()
         .into_iter()
         .filter(|local| !is_param(local))
         .map(|place| local(function, place))

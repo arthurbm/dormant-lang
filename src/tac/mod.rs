@@ -12,6 +12,8 @@
 mod display;
 mod lower;
 
+use std::collections::BTreeSet;
+
 use crate::cfg::{BlockId, Cfg};
 use crate::ty::Ty;
 use crate::typed::{BinaryOp, Purity, Signature, SuspensionId, UnaryOp, Var, VarId};
@@ -61,6 +63,24 @@ impl Function {
             Operand::Const(constant) => &constant.ty,
             Operand::Local(local) => self.local_ty(*local),
         }
+    }
+
+    /// Os parâmetros e os lugares que alguma instrução lê ou escreve. Uma
+    /// otimização pode deixar os outros sem uso.
+    pub fn used_locals(&self) -> BTreeSet<Local> {
+        let params = 0..self.signature.params.len();
+        let mut used: BTreeSet<Local> = params.map(|index| Local::Var(VarId(index))).collect();
+        for block in &self.cfg.blocks {
+            let operands = block.instrs.iter().flat_map(Instr::operands);
+            for operand in operands.chain(block.terminator.operands()) {
+                if let Operand::Local(local) = operand {
+                    used.insert(*local);
+                }
+            }
+            used.extend(block.instrs.iter().filter_map(Instr::dst));
+            used.extend(block.terminator.dst());
+        }
+        used
     }
 
     /// Cria um temporário novo.
@@ -188,6 +208,24 @@ impl Instr {
         }
     }
 
+    /// O que executar a instrução pode causar além de escrever em `dst`. Só
+    /// uma instrução [`Purity::Pure`] pode ser removida ou reaproveitada.
+    pub fn effect_class(&self) -> Purity {
+        match self {
+            Instr::Binary {
+                op: BinaryOp::Idiv | BinaryOp::Rem,
+                ..
+            }
+            | Instr::Index { .. } => Purity::MayTrap,
+            Instr::Copy { .. }
+            | Instr::Unary { .. }
+            | Instr::Binary { .. }
+            | Instr::ListLit { .. } => Purity::Pure,
+            Instr::Call { effect_class, .. } => *effect_class,
+            Instr::Log { .. } => Purity::Impure,
+        }
+    }
+
     /// O que a instrução lê, na ordem em que aparece no texto.
     pub fn operands(&self) -> Vec<&Operand> {
         match self {
@@ -197,6 +235,18 @@ impl Instr {
             Instr::ListLit { elements, .. } => elements.iter().collect(),
             Instr::Index { target, index, .. } => vec![target, index],
             Instr::Call { args, .. } | Instr::Log { args } => args.iter().collect(),
+        }
+    }
+
+    /// Os mesmos de [`Instr::operands`], para trocar.
+    pub fn operands_mut(&mut self) -> Vec<&mut Operand> {
+        match self {
+            Instr::Copy { src, .. } => vec![src],
+            Instr::Unary { operand, .. } => vec![operand],
+            Instr::Binary { lhs, rhs, .. } => vec![lhs, rhs],
+            Instr::ListLit { elements, .. } => elements.iter_mut().collect(),
+            Instr::Index { target, index, .. } => vec![target, index],
+            Instr::Call { args, .. } | Instr::Log { args } => args.iter_mut().collect(),
         }
     }
 }
@@ -217,6 +267,17 @@ impl Terminator {
             Terminator::Jump { .. } => Vec::new(),
             Terminator::JumpIfFalse { cond, .. } => vec![cond],
             Terminator::Return(value) => value.iter().collect(),
+        }
+    }
+
+    /// Os mesmos de [`Terminator::operands`], para trocar.
+    pub fn operands_mut(&mut self) -> Vec<&mut Operand> {
+        match self {
+            Terminator::StepCall { args, .. } => args.iter_mut().collect(),
+            Terminator::Sleep { duration, .. } => vec![duration],
+            Terminator::Jump { .. } => Vec::new(),
+            Terminator::JumpIfFalse { cond, .. } => vec![cond],
+            Terminator::Return(value) => value.iter_mut().collect(),
         }
     }
 

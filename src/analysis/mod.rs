@@ -9,10 +9,16 @@
 //! lista das peças, e [`solve_mfp`] é o algoritmo. Os nomes seguem Nielson,
 //! Nielson e Hankin, *Principles of Program Analysis*, seções 2.3 e 2.4.
 
+mod available_expressions;
+mod constant_propagation;
 mod live_variables;
+
+use std::collections::BTreeSet;
 
 use crate::cfg::{Block, BlockId, Cfg};
 
+pub use available_expressions::{AvailableExpressions, AvailableId, Computation, Expression};
+pub use constant_propagation::{ConstantPropagation, Constants, Knowledge};
 pub use live_variables::LiveVariables;
 
 /// Para que lado os fatos andam.
@@ -108,8 +114,15 @@ pub fn solve_mfp<F: MonotoneFramework>(cfg: &Cfg, framework: &F) -> Solution<F::
     let transfer =
         |label: BlockId, value: &F::Value| framework.transfer(label, cfg.block(label), value);
 
-    let mut worklist = flow.clone();
-    while let Some((from, to)) = worklist.pop() {
+    // Qualquer ordem chega à mesma solução. Tratar primeiro os blocos do lado
+    // por onde a análise começa faz a maioria deles ser visitada já com o fato
+    // pronto: os do início do texto (*forward*) ou os do fim (*backward*).
+    let mut worklist: BTreeSet<_> = flow.iter().copied().collect();
+    let next = |worklist: &mut BTreeSet<_>| match framework.direction() {
+        Direction::Forward => worklist.pop_first(),
+        Direction::Backward => worklist.pop_last(),
+    };
+    while let Some((from, to)) = next(&mut worklist) {
         let leaving = transfer(from, &arriving[from.0]);
         if !framework.is_less_or_eq(&leaving, &arriving[to.0]) {
             arriving[to.0] = framework.join(&arriving[to.0], &leaving);

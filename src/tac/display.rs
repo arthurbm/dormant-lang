@@ -4,7 +4,7 @@ use std::fmt;
 
 use crate::cfg::BlockId;
 use crate::tac::{Constant, Function, Instr, Local, Operand, TacProgram, TempId, Terminator};
-use crate::typed::{BinaryOp, UnaryOp, VarId};
+use crate::typed::{BinaryOp, Purity, UnaryOp, VarId};
 use crate::value::{Value, format_value};
 
 impl fmt::Display for TacProgram {
@@ -30,14 +30,11 @@ impl fmt::Display for TacProgram {
 impl fmt::Display for Function {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let declare = |local| format!("{}: {}", self.local(local), self.local_ty(local));
-        let vars = (0..self.vars.len()).map(|index| declare(Local::Var(VarId(index))));
-        let (params, vars): (Vec<_>, Vec<_>) = {
-            let mut vars = vars;
-            let params = vars.by_ref().take(self.signature.params.len()).collect();
-            (params, vars.collect())
-        };
-        let temps = (0..self.temps.len()).map(|index| declare(Local::Temp(TempId(index))));
+        // Os parâmetros são os primeiros, porque `Local` ordena as variáveis
+        // pelo `VarId`, antes dos temporários.
+        let mut locals = self.used_locals().into_iter().map(declare);
         let Self { signature, cfg, .. } = self;
+        let params: Vec<_> = locals.by_ref().take(signature.params.len()).collect();
         writeln!(
             f,
             "{}({}): {}",
@@ -45,7 +42,7 @@ impl fmt::Display for Function {
             params.join(", "),
             signature.return_type
         )?;
-        for local in vars.into_iter().chain(temps) {
+        for local in locals {
             writeln!(f, "  var {local}")?;
         }
         for id in cfg.ids() {
@@ -118,7 +115,21 @@ impl Function {
             Instr::Index { target, index, .. } => {
                 format!("{}[{}]", self.operand(target), self.operand(index))
             }
-            Instr::Call { helper, args, .. } => format!("call {helper}({})", self.operands(args)),
+            Instr::Call {
+                helper,
+                args,
+                effect_class,
+                ..
+            } => {
+                // A classe explica por que uma chamada sem leitor continua no
+                // programa. Uma chamada pura é o caso comum, e não leva marca.
+                let class = match effect_class {
+                    Purity::Pure => "",
+                    Purity::MayTrap => " [pode falhar]",
+                    Purity::Impure => " [impura]",
+                };
+                format!("call {helper}({}){class}", self.operands(args))
+            }
             Instr::Log { args } => format!("log({})", self.operands(args)),
         };
         self.assign(instr.dst()) + &value
@@ -163,6 +174,9 @@ impl fmt::Display for Constant {
             // Entre aspas, para não se confundir com o nome de uma variável.
             Value::Str(text) => write!(f, "{}", serde_json::Value::from(text.as_str())),
             Value::Void => f.write_str("void"),
+            // `console.log` escreve `0`, mas aqui a diferença importa: é ela
+            // que impede a CSE de juntar `x * 0` e `x * -0`.
+            Value::Num(n) if *n == 0.0 && n.is_sign_negative() => f.write_str("-0"),
             value => f.write_str(&format_value(value)),
         }
     }
