@@ -1,124 +1,137 @@
-//! Os nomes do prelúdio que o arquivo declara para si.
+//! Os nomes do prelúdio que aparecem fora dos Workflows.
 //!
-//! Dentro de um Workflow, `idiv` é sempre o do prelúdio. Se a água tem uma
-//! função `idiv` própria, o mesmo texto quer dizer uma coisa para o `tsc` e
-//! outra para o Dormant, e o resultado mudaria sem aviso. Só é erro se algum
-//! Workflow usa o nome: os Steps podem ter o `sleep` deles.
+//! Dentro de um Workflow, `idiv` é sempre o do prelúdio. Se o arquivo tem um
+//! `idiv` próprio, o mesmo texto quer dizer uma coisa para o `tsc` e outra para
+//! o Dormant, e o resultado mudaria sem aviso.
+//!
+//! São muitas as formas de criar um nome em TypeScript (`import`,
+//! desestruturação, `for (var …)`), e reconhecê-las exigiria a gramática
+//! inteira. Como no censo das diretivas, a regra não tenta adivinhar. O uso de
+//! um nome num Workflow é aceito em dois casos:
+//!
+//! - o arquivo o declara com `declare function`, `declare const` ou `declare
+//!   let`. O `tsc` não deixa o mesmo arquivo criar outro com esse nome;
+//! - o nome não aparece na água. Então nada no arquivo o cria.
 
 use std::collections::BTreeSet;
 
 use super::lexer::{Token, TokenKind};
-use crate::checker::is_prelude;
+use crate::checker::is_workflow_prelude;
 
 /// Onde está um token da água.
 pub struct Place<'a> {
     /// Fora de qualquer chave.
     pub top_level: bool,
     pub starts_statement: bool,
-    /// Se o próximo nome é o de uma função de topo.
-    pub names_function: bool,
     pub previous: Option<TokenKind<'a>>,
-    /// O fonte, a partir do token.
-    pub rest: &'a str,
 }
 
-/// A parte do comando de topo que decide se um nome solto é uma declaração.
+/// O avanço num comando `declare`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-enum Binding {
+enum Ambient {
     #[default]
     None,
-    /// Entre `const` e o `=`: um nome ou uma desestruturação.
-    Pattern,
-    /// Depois do `=`, onde uma vírgula pode abrir outra declaração.
-    Initializer,
-    /// Entre `import` e o nome do módulo.
-    Import,
+    /// Logo depois de `declare`.
+    Keyword,
+    /// O próximo token é o nome. `list` diz se pode haver outros, separados
+    /// por vírgula.
+    Name { list: bool },
+    /// Depois do nome, com a quantidade de parênteses, colchetes e `<` abertos.
+    /// Uma vírgula dentro deles não separa declarações.
+    Rest { nesting: usize },
 }
 
 #[derive(Debug, Default)]
 pub struct PreludeNames<'a> {
+    ambient: Ambient,
     declared: BTreeSet<&'a str>,
+    /// Os que aparecem na água sem ser num `declare`.
+    in_water: BTreeSet<&'a str>,
+    /// Se há um nome escrito com escapes (`D\u0049A`), que pode ser qualquer um.
+    has_escapes: bool,
+    /// Quantos `.` seguidos vieram antes: um acessa uma propriedade, e três são
+    /// as reticências, que podem criar um nome.
+    dots: usize,
     /// Os que um Workflow usa, com o byte de cada uso.
-    read: Vec<(&'a str, usize)>,
-    binding: Binding,
-    /// Se o comando em curso só descreve algo para o `tsc` (`declare`).
-    ambient: bool,
+    used: Vec<(&'a str, usize)>,
 }
 
 impl<'a> PreludeNames<'a> {
-    /// O primeiro uso, num Workflow, de um nome que o arquivo também declara.
+    /// O primeiro uso, num Workflow, de um nome que o arquivo pode ter
+    /// redefinido.
     pub fn conflict(&self) -> Option<(&'a str, usize)> {
-        self.read
+        self.used
             .iter()
-            .find(|(name, _)| self.declared.contains(name))
+            .find(|(name, _)| {
+                !self.declared.contains(name) && (self.has_escapes || self.in_water.contains(name))
+            })
             .copied()
     }
 
     /// Um token de dentro de um Workflow.
-    pub fn read(&mut self, token: &Token<'a>) {
+    pub fn in_workflow(&mut self, token: &Token<'a>) {
         if let TokenKind::Word(name) = token.kind
-            && is_prelude(name)
+            && is_workflow_prelude(name)
         {
-            self.read.push((name, token.start));
+            self.used.push((name, token.start));
         }
     }
 
-    /// Um token de fora dos Workflows.
-    pub fn declare(&mut self, token: &Token<'a>, at: &Place<'a>) {
-        if at.starts_statement {
-            self.binding = Binding::None;
-            self.ambient = false;
-        }
-        let after = |words: &[&str]| matches!(at.previous, Some(TokenKind::Word(word)) if words.contains(&word));
+    /// Um token da água.
+    pub fn in_water(&mut self, token: &Token<'a>, at: &Place<'a>) {
+        let declares = at.top_level && self.advance_ambient(token, at);
         match token.kind {
-            TokenKind::Word("declare") if at.top_level => self.ambient = true,
-            TokenKind::Word("import") if at.starts_statement => self.binding = Binding::Import,
-            // `import type` some na compilação, e `import(...)` e `import.meta`
-            // são expressões.
-            TokenKind::Word("type") | TokenKind::Punct('(' | '.')
-                if self.binding == Binding::Import && after(&["import"]) =>
-            {
-                self.binding = Binding::None;
+            TokenKind::Word(name) if is_workflow_prelude(name) => {
+                if declares {
+                    self.declared.insert(name);
+                } else if self.dots != 1 {
+                    self.in_water.insert(name);
+                }
             }
-            TokenKind::Str(_) if self.binding == Binding::Import => self.binding = Binding::None,
-            TokenKind::Word("const" | "let" | "var")
-                if at.starts_statement || (at.top_level && after(&["export", "declare"])) =>
+            TokenKind::Word(word)
+                if word.starts_with('u') && at.previous == Some(TokenKind::Punct('\\')) =>
             {
-                self.binding = Binding::Pattern;
-            }
-            TokenKind::Punct('=') if at.top_level && self.binding == Binding::Pattern => {
-                self.binding = Binding::Initializer;
-            }
-            TokenKind::Word(name)
-                if is_prelude(name) && !self.ambient && self.declares(name, at) =>
-            {
-                self.declared.insert(name);
+                self.has_escapes = true;
             }
             _ => {}
         }
+        let is_dot = token.kind == TokenKind::Punct('.');
+        self.dots = if is_dot { self.dots + 1 } else { 0 };
     }
 
-    /// Se `name`, neste lugar, é um nome que o arquivo cria.
-    fn declares(&self, name: &str, at: &Place) -> bool {
-        if at.names_function {
-            return true;
-        }
-        let next = at.rest[name.len()..].trim_start();
-        match (self.binding, at.previous) {
-            (Binding::Pattern, Some(previous)) => matches!(
-                previous,
-                TokenKind::Word("const" | "let" | "var")
-                    | TokenKind::Punct('{' | '[' | ',' | ':' | '.')
+    /// Acompanha um `declare` de topo e diz se este token é o nome declarado.
+    fn advance_ambient(&mut self, token: &Token, at: &Place) -> bool {
+        let is_keyword = token.kind == TokenKind::Word("declare")
+            && (at.starts_statement || at.previous == Some(TokenKind::Word("export")));
+        let (next, declares) = match (self.ambient, token.kind) {
+            _ if is_keyword => (Ambient::Keyword, false),
+            (Ambient::Keyword, TokenKind::Word("function")) => {
+                (Ambient::Name { list: false }, false)
+            }
+            (Ambient::Keyword, TokenKind::Word("const" | "let")) => {
+                (Ambient::Name { list: true }, false)
+            }
+            (Ambient::Name { list: true }, _) => (Ambient::Rest { nesting: 0 }, true),
+            (Ambient::Name { list: false }, _) => (Ambient::None, true),
+            (Ambient::Rest { nesting: 0 }, TokenKind::Punct(',')) => {
+                (Ambient::Name { list: true }, false)
+            }
+            // Depois da vírgula, porque um tipo pode acabar em `}`.
+            (Ambient::Rest { .. }, _) if at.starts_statement => (Ambient::None, false),
+            (Ambient::Rest { nesting }, TokenKind::Punct('(' | '[' | '<')) => (
+                Ambient::Rest {
+                    nesting: nesting + 1,
+                },
+                false,
             ),
-            (Binding::Initializer, Some(TokenKind::Punct(','))) => {
-                at.top_level && next.starts_with(['=', ':'])
+            (Ambient::Rest { nesting }, TokenKind::Punct(')' | ']' | '>')) => {
+                let nesting = nesting.saturating_sub(1);
+                (Ambient::Rest { nesting }, false)
             }
-            (Binding::Import, previous) => {
-                // Em `idiv as dividir`, o nome criado é o outro.
-                previous != Some(TokenKind::Word("type")) && !next.starts_with("as ")
-            }
-            (_, Some(TokenKind::Word("class" | "enum" | "namespace"))) => at.top_level,
-            _ => false,
-        }
+            (rest @ Ambient::Rest { .. }, _) => (rest, false),
+            _ => (Ambient::None, false),
+        };
+        self.ambient = next;
+        declares
     }
 }

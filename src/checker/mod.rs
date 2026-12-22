@@ -21,7 +21,7 @@ mod suspensions;
 
 use std::fmt;
 
-pub(crate) use names::is_prelude;
+pub(crate) use names::is_workflow_prelude;
 
 use crate::ast;
 use crate::typed::{Helper, Step, StepBody, TypedProgram, Var, Workflow};

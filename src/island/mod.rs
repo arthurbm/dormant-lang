@@ -68,8 +68,10 @@ pub fn parse_islands(source: &str) -> Result<IslandModule, ParseError> {
     }
     if let Some((name, offset)) = scanner.names.conflict() {
         let message = format!(
-            "`{name}` aqui é o do prelúdio do Dormant, mas o arquivo tem outro com o mesmo nome; \
-             renomeie o do arquivo (se ele só existe para o `tsc`, declare-o com `declare`)"
+            "`{name}` aqui é o do prelúdio do Dormant, mas o nome também aparece fora dos \
+             Workflows; se lá ele é outra coisa, renomeie-o; se é o do prelúdio, declare-o no topo \
+             do arquivo (`{}`)",
+            ambient_declaration(name)
         );
         return Err(scanner.error(offset, message));
     }
@@ -144,23 +146,19 @@ impl<'a> Scanner<'a> {
         Ok(())
     }
 
-    /// Anota os nomes do prelúdio que o arquivo declara e os que um Workflow
-    /// usa.
+    /// Anota os nomes do prelúdio, separando os Workflows do resto do arquivo.
     fn track_name(&mut self, token: &Token<'a>) {
         if self.in_workflow {
-            self.names.read(token);
+            self.names.in_workflow(token);
             return;
         }
+        let top_level = self.lexer.depth() == 0;
         let at = names::Place {
-            top_level: self.lexer.depth() == 0,
-            starts_statement: self.lexer.depth() == 0 && self.starts_statement(token),
-            names_function: self
-                .header
-                .is_some_and(|header| header.parens == 0 && !header.has_params),
+            top_level,
+            starts_statement: top_level && self.starts_statement(token),
             previous: self.previous.map(|previous| previous.kind),
-            rest: &self.source[token.start..],
         };
-        self.names.declare(token, &at);
+        self.names.in_water(token, &at);
     }
 
     /// Um token fora de qualquer chave: acompanha as declarações de função.
@@ -381,6 +379,15 @@ impl<'a> Scanner<'a> {
             message,
             ..self.syntax(nom::Err::Failure(at))
         }
+    }
+}
+
+/// Como o arquivo declara para o `tsc` um nome do prelúdio.
+fn ambient_declaration(name: &str) -> String {
+    match name {
+        "sleep" => "declare function sleep(ms: int): Promise<void>;".to_string(),
+        "idiv" => "declare function idiv(a: int, b: int): int;".to_string(),
+        constant => format!("declare const {constant}: int;"),
     }
 }
 

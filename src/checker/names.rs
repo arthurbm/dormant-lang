@@ -74,8 +74,10 @@ pub fn prelude(name: &str) -> Option<Prelude> {
     }
 }
 
-pub fn is_prelude(name: &str) -> bool {
-    prelude(name).is_some()
+/// Se um Workflow pode usar `name` do prelúdio. O `console` fica de fora: num
+/// Workflow ele é sempre erro.
+pub fn is_workflow_prelude(name: &str) -> bool {
+    prelude(name).is_some_and(|prelude| prelude != Prelude::Console)
 }
 
 /// O motivo por que `name` não pode ser declarado, se houver.

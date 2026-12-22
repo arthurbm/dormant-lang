@@ -487,56 +487,98 @@ fn uses_prelude(water: &str) -> String {
 }
 
 #[test]
-fn um_workflow_nao_usa_um_nome_do_preludio_que_o_arquivo_redefine() {
+fn um_workflow_nao_usa_um_nome_do_preludio_que_o_arquivo_pode_redefinir() {
     for water in [
         "function idiv(a: int, b: int): int { return a + b; }",
-        "export function idiv(a: int, b: int): int { return a + b; }",
-        "function* idiv() {}",
-        "const idiv = (a: int, b: int) => a + b;",
         "export const idiv = Math.max;",
-        "let outro = 1, idiv = Math.max;",
-        "var idiv: any = Math.max",
-        "const { idiv } = contas;",
+        "const\n  idiv = Math.max;",
+        "let outro = 1, idiv /* soma */ = Math.max;",
+        "const outro = 0, { idiv } = contas;",
         "const { max: idiv } = Math;",
-        "const { a = idiv(1, 2), idiv } = contas;",
-        "const [idiv] = lista;",
+        "const [a, ... /* resto */ idiv] = lista;",
+        "for (var idiv = Math.max; false; ) {}",
+        "{ var idiv = Math.max; }",
         "class idiv {}",
         "import idiv from \"./contas\";",
-        "import * as idiv from \"./contas\";",
-        "import { somar, idiv } from \"./contas\";",
+        "import { \"soma\" as idiv } from \"./contas\";",
         "import {\n  dividir as idiv,\n} from \"./contas\";",
         "declare const x: int;\nfunction idiv() {}",
+        // Um `declare` que não é o deste nome.
+        "declare const f: (a: int, idiv: int) => int;\nconst idiv = Math.max;",
+        // O `tsc` aceita um `var` depois do outro.
+        "declare var idiv: any;\nvar idiv: any = Math.max;",
     ] {
         let source = uses_prelude(water);
         let (line, _, message) = refused(&source);
         assert_eq!(line, source.lines().count(), "{source}");
         assert!(message.contains("`idiv` aqui é o do prelúdio"), "{message}");
+        assert!(
+            message.contains("`declare function idiv(a: int, b: int): int;`"),
+            "{message}"
+        );
+    }
+    // Um nome escrito com escapes pode ser qualquer um, e o erro cita o primeiro
+    // que o Workflow usa.
+    for water in [
+        "const \\u0069div = Math.max;",
+        "const id\\u{69}v = Math.max;",
+    ] {
+        let (_, _, message) = refused(&uses_prelude(water));
+        assert!(message.contains("`sleep` aqui"), "{message}");
     }
     // O Workflow pode vir antes da declaração.
     let (_, _, message) = refused(&format!("{}\nfunction sleep() {{}}", uses_prelude("")));
     assert!(message.contains("`sleep` aqui"), "{message}");
 }
 
+/// Com o `declare`, o `tsc` garante que não há outro. O nome pode aparecer em
+/// qualquer lugar da água, como propriedade, parâmetro ou variável local.
 #[test]
-fn nomes_do_preludio_que_nao_mudam_o_workflow_sao_aceitos() {
-    for water in [
-        "declare function idiv(a: int, b: int): int;\ndeclare function sleep(ms: int): Promise<void>;",
-        "export declare const idiv: (a: int, b: int) => int;",
-        "import type { idiv } from \"./tipos\";",
-        "import { type idiv } from \"./tipos\";",
-        "import { idiv as dividir } from \"./contas\";",
-        "import(\"./contas\").then((idiv) => idiv);",
-        "const metade = idiv(4, 2);",
-        "const x = calcular(1, idiv);",
-        "function livre() { const sleep = 1; function idiv() {} }",
-        "const contas = { idiv: 1, sleep() {} };",
-        "class Contas { idiv() {} }",
-        "contas.idiv = 1;",
+fn um_nome_do_preludio_declarado_no_arquivo_e_aceito() {
+    for declaration in [
+        "declare function idiv(a: int, b: int): int;",
+        "export declare function idiv(a: int, b: int): int",
+        "declare const\n  idiv: (a: int, b: int) => int;",
+        "declare const x: { a: int }, y: Map<int, (b: int) => int>, idiv: any;",
+        "declare let idiv: any;",
     ] {
-        assert_eq!(islands(&uses_prelude(water)).workflows.len(), 1);
+        for water in [
+            "",
+            "const { idiv: dividir } = contas;",
+            "const x: { idiv: int } = { idiv: 12 };",
+            "const x = (a: number, idiv: number) => a + idiv;",
+            "import { idiv as\n  dividir } from \"./contas\";",
+            "const metade = idiv(4, 2);",
+            "function livre() { const idiv = 1; return idiv; }",
+        ] {
+            let source = uses_prelude(&format!("{declaration}\n{water}"));
+            assert_eq!(islands(&source).workflows.len(), 1, "{source}");
+        }
+    }
+}
+
+#[test]
+fn um_nome_do_preludio_que_nao_aparece_na_agua_nao_precisa_de_declare() {
+    for water in [
+        "",
+        "// idiv\nconst texto = \"idiv\" + `idiv`;",
+        "contas.idiv = contas?.idiv ?? 1;",
+    ] {
+        assert_eq!(islands(&uses_prelude(water)).workflows.len(), 1, "{water}");
     }
     // Sem um Workflow que use o nome, não há o que confundir.
     islands(
         "function sleep(ms: number) {}\nexport async function w(): Promise<int> { \"use workflow\"; return 1; }",
     );
+}
+
+#[test]
+fn a_linha_do_erro_conta_todo_terminador_de_linha() {
+    for newline in ["\n", "\r", "\r\n", "\u{2028}", "\u{2029}"] {
+        let source = format!(
+            "// oi{newline}{newline}export async function w(): Promise<int> {{ \"use workflow\"; return @; }}"
+        );
+        let (line, column, _) = refused(&source);
+        assert_eq!((line, column), (3, 65), "{newline:?}");
+    }
 }
