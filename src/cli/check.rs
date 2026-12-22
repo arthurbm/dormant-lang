@@ -7,7 +7,7 @@ pub fn run(args: &[String]) -> ExitCode {
     let [path] = args else {
         return super::usage_error();
     };
-    let program = match super::load_checked_program(path) {
+    let program = match super::load_typed_program(path) {
         Ok(program) => program,
         Err(code) => return code,
     };

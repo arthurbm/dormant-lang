@@ -487,6 +487,66 @@ flowchart LR
 - **`formatValue`.** `console.log(a, b)` imprime os argumentos separados por espaço. Uma string sai sem aspas; dentro de uma lista, ganha aspas e escapes (`["a", "b"]`). O formato é próprio, porque o do `console.log` nativo muda entre motores.
 - **Oráculo.** Um **oráculo** é quem diz a resposta certa num teste. Aqui é o próprio Node: ele apaga as anotações de tipo do arquivo `.ts` (*type stripping*, sem flag a partir do Node 22.18) e executa o programa com `runtime/prelude.js`, que instala `sleep`, `idiv`, as unidades de tempo e o `console.log` do Dormant. A variável de ambiente `DORMANT_TIME_SCALE` divide a duração dos `sleep`s, e cinco dias de espera cabem num teste. A última linha impressa é o retorno, no codec JSON, para que as três execuções da Seção 9 possam ser comparadas byte a byte.
 
+### 7.4 TAC, CFG e análises de fluxo de dados (Entrega 4)
+
+O back-end parte da `TypedProgram` e não depende do parser nem da AST:
+
+```mermaid
+flowchart LR
+    TP["TypedProgram"] --> LOW["tac::lower"] --> TAC["TacProgram<br/>um CFG por função"]
+    TAC --> LV["analysis<br/>solve_mfp + Variáveis vivas"]
+    LV --> MD["codegen::metadata"]
+    TP -->|"assinaturas dos Steps e<br/>Effect set conservador"| MD
+    TAC -.->|"--emit-tac"| TXT["arquivo.tac"]
+    MD --> JSON["arquivo.metadata.json"]
+```
+
+**TAC em blocos básicos.** Um **bloco básico** é uma sequência de instruções que executa sempre inteira: só se entra pelo começo e só se sai pelo fim. O último comando de um bloco é o seu terminador, que diz para onde a execução vai. No Dormant há cinco: `Jump`, `JumpIfFalse`, `Return`, `StepCall` e `Sleep`. Os dois últimos encerram o bloco porque um Ponto de suspensão divide a execução em dois processos possíveis, e assim a retomada sempre cai no começo de um bloco. O meio e o fim do bloco são tipos diferentes no compilador, então um salto no meio de um bloco não pode ser representado.
+
+O texto de `<arquivo>.tac` mostra essa forma. Este é o começo de `cobrar`, do exemplo da fatura:
+
+```text
+L1:
+  total = valor + 500
+  suspend #1 fatura = step emitirFatura(pedido, total) goto L2
+L2:
+  $t0 = 3 * 86400000
+  suspend #2 sleep($t0) goto L3
+```
+
+`#1` é o `suspensionId`, que não muda com as otimizações; `L2` é o rótulo do bloco, que pode mudar.
+
+**Variáveis e temporários.** O TAC tem dois tipos de lugar. Uma variável do fonte é um `VarId`; um temporário (`$t0`) guarda o resultado parcial de uma expressão. Quando duas variáveis da função têm o mesmo nome, o `.tac` escreve `x#2` e `x#3`. Só variáveis do fonte podem estar num Checkpoint, porque o número de um temporário não significa nada para outra versão do programa. O abaixamento garante isso, já que um temporário só é lido no comando que o criou. O cálculo do Stack map confere, e para o compilador se a regra for quebrada.
+
+**Curto-circuito.** `a && b` só avalia `b` se `a` for verdadeiro. No TAC isso vira um desvio: se `a`, o resultado é `b`; senão, é `false`. O `||` é o caso espelhado.
+
+**O que não vira TAC.** Comandos depois de um `return`, ou depois de um `while (true)`, não geram blocos. O laço `while (true)` também não testa a condição, pela mesma regra com que o verificador dispensa o `return` depois dele. A promoção de `int` para `float` não gera instrução, porque não muda o número.
+
+**Um algoritmo para todas as análises.** Uma **análise de fluxo de dados** calcula um fato para a entrada e a saída de cada bloco. O fato de um bloco depende do fato dos vizinhos, e num laço ele depende de si mesmo. A saída é repetir a propagação pelos saltos até nada mudar, o que se chama ponto fixo. O **Monotone Framework** (Nielson, Nielson e Hankin) separa o que é comum do que varia: `solve_mfp` é o algoritmo, e cada análise fornece as peças.
+
+| Peça | Papel | Variáveis vivas | Available Expressions |
+|---|---|---|---|
+| Direção | De onde vêm os fatos | *backward*: dos sucessores | *forward*: dos predecessores |
+| `⊔` (`join`) | Como juntar dois caminhos | `∪`: basta um caminho ler | `∩`: todos precisam ter calculado |
+| `⊑` | Quando um fato já está contido no outro | `⊆` | `⊇` |
+| `⊥` (`bottom`) | O ponto de partida | `∅` | todas as expressões |
+| `ι` | O fato na borda da função | `∅`: nada é lido depois do `return` | `∅`: nada foi calculado antes da entrada |
+| `transfer` | O efeito de um bloco | escrever mata, ler torna vivo | escrever um operando mata, calcular gera |
+
+MFP é a sigla de *maximal fixed point*. O nome vem da literatura que ordena os fatos ao contrário; na ordem usada aqui, é a menor solução. A segunda coluna descreve a análise da eliminação de subexpressões comuns, que usa a mesma interface.
+
+**Do resultado ao Stack map.** Como todo Ponto de suspensão encerra um bloco, as Variáveis vivas na saída desse bloco (`LV_exit`) são as que a retomada ainda pode ler. O Checkpoint guarda `LV_exit` menos o destino do Step, que ainda não tem valor quando o Checkpoint é gravado.
+
+**`stackMapHash`.** O hash de um ponto é `sha256:` seguido do SHA-256 deste JSON, sem espaços e com `vars` em ordem alfabética:
+
+```json
+{"kind":"step","step":{"name":"consultarPagamento","params":["string"],"returnType":"boolean"},"vars":{"fatura":"string"}}
+```
+
+Num `sleep`, `step` é `null`. O `suspensionId` e o resto do Workflow ficam de fora, e por isso editar um trecho não invalida os Checkpoints dos outros pontos.
+
+**Effect set refinado.** São os Steps dos `StepCall` que algum caminho do CFG alcança. Sem otimizações, ele só difere do conservador quando há código depois de um `return` ou de um `while (true)`. A propagação de constantes o reduz mais (Seção 4.3), e o cálculo é o mesmo.
+
 ## 8. Escopo da primeira versão
 
 **Fora da primeira versão:**

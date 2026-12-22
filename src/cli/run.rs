@@ -18,7 +18,7 @@ pub fn run(args: &[String]) -> ExitCode {
         Err(message) => return refuse(&message),
     };
     let path = options.path;
-    let program = match super::load_checked_program(path) {
+    let program = match super::load_typed_program(path) {
         Ok(program) => program,
         Err(code) => return code,
     };

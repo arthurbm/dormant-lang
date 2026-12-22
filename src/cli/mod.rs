@@ -5,6 +5,7 @@
 //! `clap`) trocaria a linha `uso: …` pelo formato dele, e essa linha faz parte
 //! do contrato da CLI.
 
+pub mod build;
 pub mod check;
 pub mod parse;
 pub mod run;
@@ -20,13 +21,13 @@ const USAGE: &str = "\
 uso: dormant parse <arquivo>
      dormant check <arquivo.ts>
      dormant run <arquivo.ts> --fn <nome> --log <arquivo.jsonl> [--args '<json>']
-                 [--time-scale <fator>] [--crash-after <n> | --crash-before <n>]";
+                 [--time-scale <fator>] [--crash-after <n> | --crash-before <n>]
+     dormant build <arquivo.ts> -o <dir> [--emit-tac]";
 
 /// Código de saída para erro no programa: de sintaxe ou de semântica.
 pub const PROGRAM_ERROR: u8 = 1;
 /// Código de saída para uso errado da CLI ou arquivo ilegível.
 pub const USAGE_ERROR: u8 = 2;
-
 /// Código de saída para a queda simulada de `--crash-after` e `--crash-before`.
 pub const SIMULATED_CRASH: u8 = 3;
 
@@ -49,9 +50,11 @@ pub fn load_program(path: &str) -> Result<Program, ExitCode> {
     })
 }
 
-/// Como [`load_program`], e também verifica o programa.
-pub fn load_checked_program(path: &str) -> Result<TypedProgram, ExitCode> {
-    dormant::check_program(&load_program(path)?).map_err(|errors| {
+/// Lê, analisa e verifica um arquivo-fonte, com o mesmo contrato de
+/// [`load_program`].
+pub fn load_typed_program(path: &str) -> Result<TypedProgram, ExitCode> {
+    let program = load_program(path)?;
+    dormant::check_program(&program).map_err(|errors| {
         for error in &errors {
             eprintln!("{path}: {error}");
         }
