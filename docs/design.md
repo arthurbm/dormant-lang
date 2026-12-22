@@ -800,7 +800,18 @@ O módulo gerado vai ao lado do módulo do `tsc`, e por isso é chamado de **mó
 
 Para atravessar a água basta saber onde cada `{` fecha. O scanner reconhece comentários, strings e templates, com `${ }` aninhados, porque uma chave ou uma diretiva dentro deles é só texto.
 
-**O censo.** O perigo desse método é o silêncio: um Workflow com um engano na forma viraria água e sumiria da saída. Por isso toda diretiva do arquivo é conferida. Se ela não é o primeiro comando de uma função de topo (está numa arrow function, num método, numa função aninhada, num `export default` ou depois de outro comando), o arquivo é recusado. O mesmo vale para um Step sem `export`, uma diretiva com aspas simples ou sem `;`, e uma chave que não fecha. O texto `"use step"` usado como valor, como em `registrar("use step")`, não é uma diretiva.
+**O censo.** O perigo desse método é o silêncio: um Workflow com um engano na forma viraria água e sumiria da saída. Por isso todo literal de string do arquivo, com aspas simples ou duplas, cujo texto é exatamente `use workflow` ou `use step` precisa ser a diretiva de uma ilha. Se não é, o arquivo é recusado:
+
+| Caso | Exemplo |
+|---|---|
+| A diretiva não é o primeiro comando de uma função de topo | Numa arrow function, num método, numa função aninhada, num `export default` ou depois de outro comando |
+| A diretiva está incompleta | Com aspas simples, sem o `;`, ou seguida de outra coisa (`"use workflow", 1;`) |
+| O texto é um valor | `registrar("use step")`, `case "use step":`, um membro de enum |
+| O corpo de uma função de topo começa por algo muito parecido | `"use workflows"`, `"Use step"`, `"use worflow"` |
+
+O censo não tenta descobrir se a string é uma diretiva fora do lugar ou um valor. Um palpite errado esconderia um Workflow, e recusar um valor legítimo custa pouco: o texto entre crases (`` `use step` ``), dentro de outra string ou num comentário é livre. A regra vale também no corpo dos Steps e no dos Workflows.
+
+O último caso é o único que olha para textos parecidos. São ignorados maiúsculas, espaços e pontuação, e é aceita como engano uma letra trocada, a mais, a menos ou fora de ordem. Diretivas de outras ferramentas, como `"use strict"` e `"use client"`, ficam longe o bastante e passam. Um Step sem `export` e uma chave que não fecha também são erros.
 
 **O que um Workflow enxerga.** Os Steps e o prelúdio. Uma função comum do arquivo é TypeScript, cuja pureza o verificador não conhece, e chamá-la é erro. O prelúdio é só do compilador: para o `tsc`, o arquivo declara os tipos e nomes que usa (`type int = number;`, `declare function sleep(ms: int): Promise<void>;`), e os Steps não o têm em execução.
 

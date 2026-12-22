@@ -76,6 +76,7 @@ const WATER: &[&str] = &[
     "const d = 'linha \\\n continuada }';\n",
     "const e = `} \"use step\"; ${ { x: `}${ \"}\" }{` }.x } \\` \\${ {`;\n",
     "const f = `\n\"use step\";\n`;\n",
+    "const f = [`use step`, `use workflow`, \"use  step\", 'use steps', \"use step \"];\n",
     "const g = `${ (() => { return `${ { a: 1 }.a }`; })() }`;\n",
     "function livre(x: { a: number } = { a: 1 }): { b: string } { return { b: `${x.a}` }; }\n",
     "function generica<T extends { a: () => void }>(x: T): x is T & { b: 1 } { return true; }\n",
@@ -86,10 +87,6 @@ const WATER: &[&str] = &[
     "@decorada({ nome: \"x\" })\nexport class Outra { #privado = 1; get x() { return this.#privado; } }\n",
     "export const seta = async (x: number) => { return x; };\n",
     "namespace N { export function f() {} }\n",
-    "enum Cor { Azul = \"use step\", Verde = 'use workflow' }\n",
-    "type Diretiva =\n  | \"use step\"\n  | \"use workflow\";\n",
-    "const tabela = { \"use step\": 1, outra: \"use workflow\" };\n",
-    "console.log(\"use step\", ['use workflow'], \"use step\" + a);\n",
     "const media = total / 2; const metade = (total) / 2;\n",
     "const semPonto = new Map<string, number>()\n",
     "type Aberto = Promise<string>\n",
@@ -151,6 +148,38 @@ fn um_workflow_pode_nao_ser_exportado_nem_vir_depois_de_ponto_e_virgula() {
     let module = islands(source);
     let names: Vec<_> = module.workflows.iter().map(|w| w.name.as_str()).collect();
     assert_eq!(names, ["w", "v"]);
+}
+
+/// Sem `;`, quem separa os comandos é a quebra de linha. Um `++`, um `--` ou
+/// um `!` no fim da linha não esperam um operando na seguinte.
+#[test]
+fn um_operador_posfixo_encerra_a_linha() {
+    for line in [
+        "n++",
+        "n--",
+        "xs[0]++",
+        "const a = b!",
+        "const a = b[0]!",
+        "const a = f()!",
+        "const a = b!!",
+        "let a = 1, b = a\n++b",
+    ] {
+        let source = format!("{line}\nasync function w(): Promise<void> {{ \"use workflow\"; }}");
+        let module = islands(&source);
+        assert_eq!(module.workflows[0].name, "w", "{source}");
+    }
+    // Aqui o operador é prefixo ou binário, e a função é um valor.
+    for line in [
+        "const a =\n!",
+        "const a = b +",
+        "f(b)\n!",
+        "const a = b + +",
+    ] {
+        refused_at_mark(
+            &format!("{line}\nasync function w() {{ «\"use workflow\"; }}"),
+            "função declarada no nível superior",
+        );
+    }
 }
 
 #[test]
@@ -227,6 +256,103 @@ fn diretiva_malformada_em_funcao_de_topo_e_recusada() {
     refused_at_mark(&step("«'use workflow'"), "aspas duplas");
     refused_at_mark(&step("\"use step\"«"), "esperava `;`");
     refused_at_mark(&step("\"use workflow\"«"), "esperava `;`");
+}
+
+/// O que vem depois da string não importa: na abertura do corpo de uma função
+/// de topo, ela é a diretiva, e a forma dela é conferida.
+#[test]
+fn diretiva_seguida_de_qualquer_coisa_nao_some() {
+    for directive in ["use step", "use workflow"] {
+        for body in [
+            "\"DIR\"« return 1;",
+            "\"DIR\"«\n  (1); return 1;",
+            "\"DIR\"«, 1; return 1;",
+            "\"DIR\"« + x; return 1;",
+            "\"DIR\"«.length; return 1;",
+            "\"DIR\"« as string; return 1;",
+            "\"DIR\"«`a`; return 1;",
+        ] {
+            let body = body.replace("DIR", directive);
+            let source = format!("export async function f(): Promise<int> {{ {body} }}\n{STEP}");
+            refused_at_mark(&source, "esperava `;`");
+        }
+        let source = format!("export async function f(): Promise<int> {{ («\"{directive}\"); }}");
+        refused_at_mark(&source, "função declarada no nível superior");
+    }
+}
+
+/// O censo não tenta adivinhar se a string é uma diretiva ou um valor.
+#[test]
+fn o_censo_recusa_o_texto_da_diretiva_usado_como_valor() {
+    for directive in ["use step", "use workflow"] {
+        for source in [
+            "registrar(«DIR);",
+            "const a = [1, «DIR];",
+            "const t = { «DIR: 1 };",
+            "const t = { modo: «DIR };",
+            "enum Cor { Azul = «DIR }",
+            "type Diretiva =\n  | «DIR\n  | null;",
+            "switch (x) { case «DIR: break; }",
+            "const f = () => «DIR;",
+            "const t = `${ «DIR }`;",
+            "function f(x = «DIR) {}",
+            "import x from «DIR;",
+        ] {
+            for quote in ['"', '\''] {
+                let source = source.replace("DIR", &format!("{quote}{directive}{quote}"));
+                let message = "função declarada no nível superior";
+                refused_at_mark(&source, message);
+                if !source.starts_with("import") {
+                    let in_step = format!("\n{source}\nreturn pedido;");
+                    refused_at_mark(&STEP.replace("return pedido;", &in_step), message);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn quase_uma_diretiva_no_comeco_de_uma_funcao_de_topo_e_recusada() {
+    let function = |text: &str| {
+        format!("const a = 1;\nasync function f(): Promise<int> {{\n  «{text};\n  return 1;\n}}")
+    };
+    for (text, meant) in [
+        ("\"use workflows\"", "use workflow"),
+        ("\"use steps\"", "use step"),
+        ("\"Use workflow\"", "use workflow"),
+        ("\"USE STEP\"", "use step"),
+        ("\"use  step\"", "use step"),
+        ("\" use workflow\"", "use workflow"),
+        ("\"use step \"", "use step"),
+        ("\"use step;\"", "use step"),
+        ("\"use-workflow\"", "use workflow"),
+        ("\"usestep\"", "use step"),
+        ("\"use worflow\"", "use workflow"),
+        ("\"use worfklow\"", "use workflow"),
+        ("\"use stap\"", "use step"),
+        ("'use steps'", "use step"),
+    ] {
+        let message = format!("diretiva malformada: você quis dizer `\"{meant}\";`?");
+        refused_at_mark(&function(text), &message);
+        let default = function(text).replace("async function f", "export default async function");
+        refused_at_mark(&default, &message);
+    }
+
+    // Outras diretivas, e outros lugares.
+    for text in [
+        "use strict",
+        "use client",
+        "use server",
+        "use cache",
+        "use asm",
+        "use memo",
+        "use",
+        "",
+        "passo",
+    ] {
+        islands(&function(&format!("\"{text}\"")).replace('«', ""));
+    }
+    islands("function f() { g(); \"use steps\"; }\nconst g = () => { \"use workflows\"; };");
 }
 
 #[test]
