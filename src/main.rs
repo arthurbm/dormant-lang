@@ -11,6 +11,7 @@ fn main() -> ExitCode {
         return cli::usage_error();
     };
     match command.as_str() {
+        "build" => cli::build::run(args),
         "check" => cli::check::run(args),
         "parse" => cli::parse::run(args),
         _ => cli::usage_error(),
