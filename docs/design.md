@@ -203,7 +203,7 @@ export async function cobrar(pedido: int): Promise<string> {
 }
 ```
 
-O verificador lista `buscarValor` e `enviarCobranca`. Depois da propagação de constantes, o compilador sabe que o `if` sempre retorna, o DCE remove o resto, e o Effect set final fica só com `buscarValor`.
+O verificador lista `buscarValor` e `enviarCobranca`. Depois da propagação de constantes, o compilador sabe que o `if` sempre retorna, remove os blocos que ficaram inalcançáveis, e o Effect set final fica só com `buscarValor`.
 
 O uso pretendido é a **aprovação antes de executar**. A tendência de 2025 e 2026 é que agentes de IA escrevam código para chamar ferramentas, em vez de chamá-las uma a uma (Code Mode da Cloudflare; "code execution with MCP" da Anthropic). Quando o código de orquestração é escrito por um modelo, uma pessoa ou um sistema hospedeiro pode revisar o Effect set e aprovar o Workflow uma vez, antes de rodar. Hoje, o Code Mode da Cloudflare pausa a execução a cada ferramenta marcada com `requiresApproval` e a retoma "through replay" ([`alternative-theses.md`](research/alternative-theses.md), tese F).
 
@@ -497,7 +497,7 @@ O back-end parte da `TypedProgram` e não depende do parser nem da AST:
 
 ```mermaid
 flowchart LR
-    TP["TypedProgram"] --> LOW["tac::lower"] --> TAC["TacProgram<br/>um CFG por função"]
+    TP["TypedProgram"] --> LOW["tac::lower"] --> OPT["opt::optimize"] --> TAC["TacProgram<br/>um CFG por função"]
     TAC --> LV["analysis<br/>solve_mfp + Variáveis vivas"]
     LV --> MD["codegen::metadata"]
     TP -->|"assinaturas dos Steps e<br/>Effect set conservador"| MD
@@ -507,15 +507,14 @@ flowchart LR
 
 **TAC em blocos básicos.** Um **bloco básico** é uma sequência de instruções que executa sempre inteira: só se entra pelo começo e só se sai pelo fim. O último comando de um bloco é o seu terminador, que diz para onde a execução vai. No Dormant há cinco: `Jump`, `JumpIfFalse`, `Return`, `StepCall` e `Sleep`. Os dois últimos encerram o bloco porque um Ponto de suspensão divide a execução em dois processos possíveis, e assim a retomada sempre cai no começo de um bloco. O meio e o fim do bloco são tipos diferentes no compilador, então um salto no meio de um bloco não pode ser representado.
 
-O texto de `<arquivo>.tac` mostra essa forma. Este é o começo de `cobrar`, do exemplo da fatura:
+O texto de `<arquivo>.tac` mostra essa forma, já com as otimizações da Seção 7.7. Este é um trecho de `cobrar`, do exemplo da fatura:
 
 ```text
 L1:
   total = valor + 500
   suspend #1 fatura = step emitirFatura(pedido, total) goto L2
 L2:
-  $t0 = 3 * 86400000
-  suspend #2 sleep($t0) goto L3
+  suspend #2 sleep(259200000) goto L3
 ```
 
 `#1` é o `suspensionId`, que não muda com as otimizações; `L2` é o rótulo do bloco, que pode mudar.
@@ -533,11 +532,11 @@ L2:
 | Direção | De onde vêm os fatos | *backward*: dos sucessores | *forward*: dos predecessores |
 | `⊔` (`join`) | Como juntar dois caminhos | `∪`: basta um caminho ler | `∩`: todos precisam ter calculado |
 | `⊑` | Quando um fato já está contido no outro | `⊆` | `⊇` |
-| `⊥` (`bottom`) | O ponto de partida | `∅` | todas as expressões |
+| `⊥` (`bottom`) | O ponto de partida | `∅` | todas as expressões da função |
 | `ι` | O fato na borda da função | `∅`: nada é lido depois do `return` | `∅`: nada foi calculado antes da entrada |
-| `transfer` | O efeito de um bloco | escrever mata, ler torna vivo | escrever um operando mata, calcular gera |
+| `transfer` | O efeito de um bloco | escrever mata, ler torna vivo | escrever um operando ou o lugar do resultado mata, calcular gera; um Ponto de suspensão mata tudo |
 
-MFP é a sigla de *maximal fixed point*. O nome vem da literatura que ordena os fatos ao contrário; na ordem usada aqui, é a menor solução. A segunda coluna descreve a análise da eliminação de subexpressões comuns, que usa a mesma interface.
+MFP é a sigla de *maximal fixed point*. O nome vem da literatura que ordena os fatos ao contrário; na ordem usada aqui, é a menor solução. As duas análises da tabela estão em quadrantes opostos (*backward* com união, *forward* com interseção) e rodam no mesmo algoritmo. A terceira instância é a Propagação de constantes. A Seção 7.7 mostra o que as otimizações fazem com as respostas.
 
 **Do resultado ao Stack map.** Como todo Ponto de suspensão encerra um bloco, as Variáveis vivas na saída desse bloco (`LV_exit`) são as que a retomada ainda pode ler. O Checkpoint guarda `LV_exit` menos o destino do Step, que ainda não tem valor quando o Checkpoint é gravado.
 
@@ -675,6 +674,75 @@ Se o arquivo já existe, a execução é retomada e `--args` é ignorado. Outro 
 
 **Erros de execução.** `idiv`, `%` e indexação passam por funções do Runtime que conferem os operandos, com as mesmas mensagens do interpretador. A recursão usa a pilha do motor JavaScript, que tem limite menor que a do interpretador: no Node, alguns milhares de chamadas aninhadas. Passar dele também é erro de execução.
 
+### 7.7 Otimizações (Entrega 4)
+
+`opt::optimize` reescreve o TAC de cada função em três passes, sempre nesta ordem. Cada passe pergunta a uma análise o que vale em cada ponto do programa e troca instruções com base na resposta.
+
+```mermaid
+flowchart LR
+    TAC["TAC"] --> CP["Propagação de constantes<br/>+ blocos inalcançáveis"] --> CSE["CSE"] --> DCE["DCE"] --> OUT["TAC otimizado"]
+    A1["Propagação de constantes<br/>(forward)"] -.-> CP
+    A2["Available Expressions<br/>(forward, ∩)"] -.-> CSE
+    A3["Variáveis vivas<br/>(backward, ∪)"] -.-> DCE
+    MFP["solve_mfp"] --> A1 & A2 & A3
+```
+
+O contrato é que o programa otimizado imprime e devolve o mesmo, falha nos mesmos lugares com a mesma mensagem e chama os mesmos Steps. O interpretador executa a árvore tipada, sem otimizações, e serve de comparação nos testes.
+
+Neste exemplo, `conferir` contém um `idiv`:
+
+```ts
+const SIMULAR = true;
+const valor = await buscarValor(pedido);
+const conferido = conferir(valor);
+const semLeitor = valor * 7;
+const total = valor + valor * 2;
+if (SIMULAR) { return total + valor * 2; }
+const pago = await enviarCobranca(total);
+```
+
+vira
+
+```text
+L0:
+  suspend #0 valor = step buscarValor(pedido) goto L1
+L1:
+  conferido = call conferir(valor) [pode falhar]
+  $t0 = valor * 2
+  total = valor + $t0
+  goto L2
+L2:
+  $t1 = $t0
+  $t2 = total + $t1
+  return $t2
+```
+
+**Propagação de constantes.** Para cada lugar, a análise guarda um de três fatos: `Undef` (nenhum caminho escreveu aqui), `Const` (todos os caminhos deixam este valor) ou `Overdefined` (não é constante, ou não dá para saber). O fato só sobe nessa ordem, no máximo duas vezes, e por isso a repetição termina. Parâmetros e resultados de Steps são sempre `Overdefined`. Uma conta entre constantes é feita em compilação, pela mesma função que o interpretador usa, e a leitura de um lugar constante vira o valor.
+
+- Um desvio com condição constante vira um salto, e os blocos que ninguém mais alcança saem. Isso pode tirar um dos caminhos que se encontravam adiante e revelar mais constantes, então o passe repete enquanto resolver algum desvio.
+- Dois valores são o mesmo se têm os mesmos bits. Com o `===` da linguagem, `NaN` seria diferente de si mesmo e a análise nunca pararia, e `0` e `-0` se confundiriam, embora `1 / x` os distinga.
+- Continuam no programa `idiv` e `%` por zero, para falhar em execução, a indexação, e a concatenação com um `float`, cujo texto fica por conta de quem executa. O tipo que conta é o do lugar lido: em `const x: float = 2`, o valor sozinho pareceria `int`.
+- Um texto dobrado para em 1 KB. O resultado é copiado para cada leitura, e `s + s` repetido em trinta linhas geraria gigabytes.
+
+**CSE** (*common subexpression elimination*, eliminação de subexpressões comuns). Uma conta que já foi feita vira a leitura do lugar que a guardou, o **representante**. O fato da análise é o par expressão e representante. Nos livros, Available Expressions guarda só a expressão, e quem reescreve ainda precisa descobrir onde está o valor. Com o par, a própria interseção responde: se um ramo guarda `a + b` em `x` e o outro em `y`, nenhum par vale nos dois, e a conta é refeita.
+
+- Entram na análise os operadores que não podem falhar. `idiv`, `%`, indexação e chamadas ficam como estão.
+- Um Ponto de suspensão mata todas as expressões. Do outro lado só existe o que está no Checkpoint, e reaproveitar um valor o obrigaria a crescer. É isso também que mantém os temporários fora dos Checkpoints.
+- Duas contas são iguais se têm o mesmo operador e os mesmos operandos escritos. `a + b` e `b + a` são contas diferentes, e uma expressão repetida com várias operações só é reaproveitada na primeira delas, porque as seguintes leem temporários diferentes.
+
+**DCE** (*dead code elimination*, eliminação de código morto). Sai a instrução cujo destino não é uma Variável viva, se ela só calcula um valor. O passe repete, porque uma conta removida deixa de ler os seus operandos, e quem os calculava pode morrer em seguida. As três classes de pureza da Seção 7.2 decidem o que é removível:
+
+| Instrução com o destino morto | O que a DCE faz |
+|---|---|
+| Cópia, operador que não falha, lista, chamada `Pure` | Remove |
+| `idiv`, `%`, indexação, chamada `MayTrap` | Mantém: removê-la apagaria um erro ou um laço infinito |
+| `console.log`, chamada `Impure`, `sleep` | Mantém: é um efeito |
+| Step | Mantém a chamada e descarta só o destino |
+
+O `.tac` marca a classe das chamadas que não são puras, com `[pode falhar]` ou `[impura]`, para se ver por que uma chamada sem leitor continua ali.
+
+**O que muda na durabilidade.** O Stack map e o Effect set refinado são calculados depois dos três passes. Uma constante não atravessa mais o Ponto de suspensão, porque o código da retomada já a contém, e uma variável que só um código morto lia também não. No exemplo, `SIMULAR` sai do Checkpoint e `enviarCobranca` sai do Effect set refinado. A contrapartida é que ligar ou mudar uma otimização pode mudar o `stackMapHash` de um ponto, como qualquer edição do programa.
+
 ## 8. Escopo da primeira versão
 
 **Fora da primeira versão:**
@@ -699,6 +767,7 @@ Se o arquivo já existe, a execução é retomada e `--args` é ignorado. Outro 
 
 - **Testes do parser e do verificador de tipos** (`cargo test`): programas válidos, com a AST esperada, e inválidos, com as mensagens de erro esperadas. Os programas do verificador ficam em `tests/fixtures/semantic/`, e os aceitos também passam pelo `tsc`.
 - **Testes diferenciais** (`tests/differential.rs`)**:** o mesmo programa executado (a) como TypeScript comum no Node (o oráculo da Seção 7.3), (b) no interpretador do Dormant e (c) compilado; as saídas devem coincidir, com e sem reinícios. Erros de execução ficam fora do oráculo e são comparados só entre (b) e (c).
+- **Programas gerados** (`tests/opt_differential.rs`)**:** um gerador determinístico escreve 120 programas, com 1.800 execuções, e compara o interpretador, que não otimiza, com o JavaScript otimizado, inclusive nas mensagens de erro e na retomada a partir de cada Checkpoint. As execuções sem erro também passam pelo oráculo.
 - **Testes de retomada:** para cada ponto de suspensão de um programa, interromper a execução naquele ponto, retomar, e verificar que a saída final é a mesma de uma execução sem interrupções, tanto no replay quanto no snapshot.
 - **Testes de compatibilidade:** pares de versões de um mesmo Workflow, com os Pontos de suspensão que o diagnóstico deve apontar como incompatíveis (ou nenhum).
 - **Testes do Effect set:** Steps em código que a propagação de constantes e a remoção de blocos inalcançáveis provam inalcançável saem do Effect set refinado; os demais permanecem.
