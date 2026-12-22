@@ -1,0 +1,40 @@
+//! Os subcomandos da CLI e o que eles têm em comum: os códigos de saída, a
+//! mensagem de uso e a leitura do arquivo-fonte.
+//!
+//! Lê os argumentos com a biblioteca padrão. Um parser de argumentos (como o
+//! `clap`) trocaria a linha `uso: …` pelo formato dele, e essa linha faz parte
+//! do contrato da CLI.
+
+pub mod parse;
+
+use std::process::ExitCode;
+
+use dormant::ast::Program;
+
+/// Uma linha por subcomando. A primeira é literal: os testes da Entrega 2
+/// dependem dela.
+const USAGE: &str = "uso: dormant parse <arquivo>";
+
+/// Código de saída para erro no programa: de sintaxe ou de semântica.
+pub const PROGRAM_ERROR: u8 = 1;
+/// Código de saída para uso errado da CLI ou arquivo ilegível.
+pub const USAGE_ERROR: u8 = 2;
+
+/// Imprime o uso em `stderr` e devolve o código de uso errado.
+pub fn usage_error() -> ExitCode {
+    eprintln!("{USAGE}");
+    ExitCode::from(USAGE_ERROR)
+}
+
+/// Lê e analisa um arquivo-fonte. Se não der, já imprime o motivo em `stderr`
+/// e devolve o código com que o subcomando deve sair.
+pub fn load_program(path: &str) -> Result<Program, ExitCode> {
+    let source = std::fs::read_to_string(path).map_err(|err| {
+        eprintln!("{path}: {err}");
+        usage_error()
+    })?;
+    dormant::parse_program(&source).map_err(|err| {
+        eprintln!("{path}:{err}");
+        ExitCode::from(PROGRAM_ERROR)
+    })
+}
