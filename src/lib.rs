@@ -2,12 +2,15 @@
 //!
 //! A biblioteca tem a AST ([`ast`]), o parser ([`parser`]), o universo de
 //! tipos ([`ty`]), o verificador ([`checker`]), a árvore tipada que ele
-//! devolve ([`typed`]) e os valores em tempo de execução ([`value`]). O
-//! binário `dormant` (em `src/main.rs`) é uma camada fina sobre a biblioteca.
+//! devolve ([`typed`]), os valores em tempo de execução ([`value`]), o TAC
+//! ([`tac`]) e o seu grafo de fluxo de controle ([`cfg`]). O binário `dormant`
+//! (em `src/main.rs`) é uma camada fina sobre a biblioteca.
 
 pub mod ast;
+pub mod cfg;
 pub mod checker;
 pub mod parser;
+pub mod tac;
 pub mod ty;
 pub mod typed;
 pub mod value;
