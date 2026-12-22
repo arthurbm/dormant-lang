@@ -125,9 +125,12 @@ fn parse_args(args: &[String]) -> Option<Options<'_>> {
 /// módulos ESM, ou `None` se o que existe já basta. O diretório de saída pode
 /// ser o de um projeto, e o arquivo do projeto não é nosso para trocar.
 fn package_json(dir: &Path) -> Result<Option<String>, String> {
-    let existing = match fs::read(dir.join("package.json")) {
+    let path = dir.join("package.json");
+    let existing = match fs::read(&path) {
         Ok(existing) => existing,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+        // Um link para um arquivo que não existe também dá `NotFound`, mas o
+        // nome já é de alguém.
+        Err(err) if err.kind() == io::ErrorKind::NotFound && path.symlink_metadata().is_err() => {
             return Ok(Some("{\"type\":\"module\"}\n".to_string()));
         }
         Err(err) => return Err(format!("não consegui ler o package.json: {err}")),
@@ -160,8 +163,9 @@ fn overwrites_source<'a>(options: &Options, files: &'a [(String, String)]) -> Op
 /// nome já existe e é um link para outro arquivo, inclusive um *hard link* para
 /// o fonte, só o nome é trocado, e o outro arquivo fica como estava.
 fn write_files(dir: &Path, files: &[(String, String)]) -> io::Result<()> {
+    // O nome não leva o do arquivo final, que já pode ter o tamanho máximo.
+    let temporary = dir.join(format!(".dormant-{}.tmp", std::process::id()));
     for (name, contents) in files {
-        let temporary = dir.join(format!(".{name}.{}.tmp", std::process::id()));
         // Só cria: um arquivo que já tenha esse nome não é nosso.
         let mut file = OpenOptions::new()
             .write(true)

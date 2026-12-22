@@ -77,8 +77,8 @@ impl<'de> Deserialize<'de> for Ty {
         let scalar = text.trim_end_matches("[]");
         let dims = (text.len() - scalar.len()) / "[]".len();
         match Ty::scalar(scalar) {
-            Some(ty) if dims <= Ty::MAX_DIMS => Ok(ty.nested(dims)),
-            _ => Err(de::Error::custom(format!("`{text}` não é um tipo"))),
+            Some(ty) => Ok(ty.nested(dims)),
+            None => Err(de::Error::custom(format!("`{text}` não é um tipo"))),
         }
     }
 }

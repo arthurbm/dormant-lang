@@ -396,4 +396,32 @@ fn package_json_que_nao_da_para_ler_e_recusado() {
         out.stderr
     );
     assert!(!dir.join("invoice.js").exists());
+
+    // Um link para um arquivo que não existe também não é nosso para trocar.
+    let package = dir.join("package.json");
+    fs::remove_dir(&package).unwrap();
+    std::os::unix::fs::symlink("falta.json", &package).unwrap();
+    let out = dormant(&["build", INVOICE, "-o", dir.to_str().unwrap()]);
+    assert_eq!(out.code, Some(2));
+    assert_eq!(
+        fs::read_link(&package).unwrap().to_str(),
+        Some("falta.json")
+    );
+}
+
+/// O arquivo temporário não pode precisar de um nome maior que o final.
+#[test]
+fn build_aceita_nomes_do_tamanho_maximo() {
+    let dir = out_dir("nome-longo");
+    fs::create_dir_all(&dir).unwrap();
+    let source = dir.join(format!("{}.ts", "a".repeat(255 - ".metadata.json".len())));
+    fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join(INVOICE), &source).unwrap();
+    let out = dir.join("out");
+    assert_success(&dormant(&[
+        "build",
+        source.to_str().unwrap(),
+        "-o",
+        out.to_str().unwrap(),
+    ]));
+    assert_eq!(fs::read_dir(&out).unwrap().count(), 4);
 }
