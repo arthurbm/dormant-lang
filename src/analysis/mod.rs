@@ -9,10 +9,14 @@
 //! lista das peças, e [`solve_mfp`] é o algoritmo. Os nomes seguem Nielson,
 //! Nielson e Hankin, *Principles of Program Analysis*, seções 2.3 e 2.4.
 
+mod available_expressions;
+mod constant_propagation;
 mod live_variables;
 
 use crate::cfg::{Block, BlockId, Cfg};
 
+pub use available_expressions::{AvailableExpressions, AvailableId, Computation, Expression};
+pub use constant_propagation::{ConstantPropagation, Constants, Knowledge};
 pub use live_variables::LiveVariables;
 
 /// Para que lado os fatos andam.

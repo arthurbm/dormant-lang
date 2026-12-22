@@ -163,6 +163,9 @@ impl fmt::Display for Constant {
             // Entre aspas, para não se confundir com o nome de uma variável.
             Value::Str(text) => write!(f, "{}", serde_json::Value::from(text.as_str())),
             Value::Void => f.write_str("void"),
+            // `console.log` escreve `0`, mas aqui a diferença importa: é ela
+            // que impede a CSE de juntar `x * 0` e `x * -0`.
+            Value::Num(n) if *n == 0.0 && n.is_sign_negative() => f.write_str("-0"),
             value => f.write_str(&format_value(value)),
         }
     }

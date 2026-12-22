@@ -8,9 +8,8 @@ use std::borrow::Cow;
 use std::fmt;
 use std::io::{self, Write};
 
-use crate::typed::{
-    BinaryOp, Expr, ExprKind, LogicalOp, Step, StepBody, Stmt, TypedProgram, UnaryOp, Var, VarId,
-};
+use crate::operators::{binary, ill_typed, num, unary};
+use crate::typed::{Expr, ExprKind, LogicalOp, Step, StepBody, Stmt, TypedProgram, Var, VarId};
 use crate::value::{Value, format_log, format_value};
 
 /// Uma operação sem resultado definido (divisão inteira ou resto por zero,
@@ -230,10 +229,7 @@ impl<'p, 'o> Evaluator<'p, 'o> {
             ExprKind::Var(var) => return Ok(Cow::Borrowed(&frame.vars[var.0])),
             ExprKind::List(items) => Value::List(self.values(items, frame)?),
             ExprKind::Promote(operand) => return self.expr(operand, frame),
-            ExprKind::Unary { op, operand } => match op {
-                UnaryOp::Not => Value::Bool(!self.bool(operand, frame)?),
-                UnaryOp::Neg => Value::Num(-num(&*self.expr(operand, frame)?)),
-            },
+            ExprKind::Unary { op, operand } => unary(*op, &*self.expr(operand, frame)?),
             ExprKind::Binary { op, lhs, rhs } => {
                 let lhs = self.expr(lhs, frame)?;
                 let rhs = self.expr(rhs, frame)?;
@@ -270,34 +266,6 @@ impl<'p, 'o> Evaluator<'p, 'o> {
     }
 }
 
-/// O `Err` é a mensagem do erro de execução.
-fn binary(op: BinaryOp, lhs: &Value, rhs: &Value) -> Result<Value, &'static str> {
-    let by_zero = |message| match num(rhs) {
-        0.0 => Err(message),
-        _ => Ok(()),
-    };
-    match op {
-        BinaryOp::Rem => by_zero("resto por zero")?,
-        BinaryOp::Idiv => by_zero("divisão por zero")?,
-        _ => {}
-    }
-    Ok(match op {
-        BinaryOp::Add => Value::Num(num(lhs) + num(rhs)),
-        BinaryOp::Concat => Value::Str(format_value(lhs) + &format_value(rhs)),
-        BinaryOp::Sub => Value::Num(num(lhs) - num(rhs)),
-        BinaryOp::Mul => Value::Num(num(lhs) * num(rhs)),
-        BinaryOp::Div => Value::Num(num(lhs) / num(rhs)),
-        BinaryOp::Rem => Value::Num(num(lhs) % num(rhs)),
-        BinaryOp::Idiv => Value::Num((num(lhs) / num(rhs)).trunc()),
-        BinaryOp::Eq => Value::Bool(lhs.strict_equals(rhs)),
-        BinaryOp::Ne => Value::Bool(!lhs.strict_equals(rhs)),
-        BinaryOp::Lt => Value::Bool(num(lhs) < num(rhs)),
-        BinaryOp::Le => Value::Bool(num(lhs) <= num(rhs)),
-        BinaryOp::Gt => Value::Bool(num(lhs) > num(rhs)),
-        BinaryOp::Ge => Value::Bool(num(lhs) >= num(rhs)),
-    })
-}
-
 /// `target[index]`, emprestado se a lista também é. O `Err` é a mensagem do
 /// erro de execução.
 fn element(target: Cow<'_, Value>, index: f64) -> Result<Cow<'_, Value>, String> {
@@ -318,15 +286,4 @@ fn element(target: Cow<'_, Value>, index: f64) -> Result<Cow<'_, Value>, String>
         Cow::Owned(Value::List(mut items)) => Cow::Owned(items.swap_remove(position)),
         _ => ill_typed(),
     })
-}
-
-fn num(value: &Value) -> f64 {
-    match value {
-        Value::Num(n) => *n,
-        _ => ill_typed(),
-    }
-}
-
-fn ill_typed() -> ! {
-    unreachable!("o verificador garante o tipo dos operandos")
 }
