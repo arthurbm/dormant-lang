@@ -220,3 +220,26 @@ fn fonte_com_o_nome_do_runtime_e_recusado() {
     );
     assert!(!dir.join("out").exists());
 }
+
+#[test]
+fn build_nao_sobrescreve_o_proprio_fonte() {
+    let dir = out_dir("fonte-na-saida");
+    fs::create_dir_all(&dir).unwrap();
+    let source = dir.join("prog.js");
+    fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join(INVOICE), &source).unwrap();
+    let before = fs::read_to_string(&source).unwrap();
+    let out = dormant(&[
+        "build",
+        source.to_str().unwrap(),
+        "-o",
+        dir.to_str().unwrap(),
+    ]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        stderr(&out).contains("sobrescreveria o próprio fonte"),
+        "{}",
+        stderr(&out)
+    );
+    assert_eq!(fs::read_to_string(&source).unwrap(), before);
+    assert!(!dir.join("dormant-runtime.js").exists());
+}

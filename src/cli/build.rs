@@ -54,6 +54,14 @@ pub fn run(args: &[String]) -> ExitCode {
     if options.emit_tac {
         files.push((format!("{stem}.tac"), tac.to_string()));
     }
+    if let Some(name) = overwrites_source(&options, &files) {
+        eprintln!(
+            "{}: gravar `{name}` em {} sobrescreveria o próprio fonte",
+            options.source,
+            options.out_dir.display()
+        );
+        return super::usage_error();
+    }
     match write_files(options.out_dir, &files) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
@@ -100,6 +108,19 @@ fn package_json(dir: &Path) -> Result<Option<String>, &'static str> {
     } else {
         Err("o package.json já existe e não tem \"type\": \"module\"")
     }
+}
+
+/// O nome do arquivo de saída que cairia em cima do fonte, se houver: é o que
+/// acontece com um `prog.js` compilado para o próprio diretório.
+fn overwrites_source<'a>(options: &Options, files: &'a [(String, String)]) -> Option<&'a str> {
+    let source = Path::new(options.source).canonicalize().ok()?;
+    files.iter().map(|(name, _)| name.as_str()).find(|name| {
+        options
+            .out_dir
+            .join(name)
+            .canonicalize()
+            .is_ok_and(|output| output == source)
+    })
 }
 
 /// Grava cada arquivo, dado pelo nome e pelo conteúdo, em `dir`.
