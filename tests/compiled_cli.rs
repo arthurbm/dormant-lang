@@ -273,3 +273,29 @@ fn step_que_lanca_um_erro_qualquer_mantem_o_pendente() {
          em atraso\n"
     );
 }
+
+/// O Node só acrescenta o `.js` se não há um arquivo com o nome exato.
+#[test]
+fn um_script_com_o_nome_do_modulo_sem_extensao_nao_roda_a_cli() {
+    let program = Snapshot::build(INVOICE);
+    let script = program.module().with_extension("");
+    fs::write(
+        &script,
+        "import \"./invoice.js\"; console.log(\"importado\");",
+    )
+    .unwrap();
+    let state = TempPath::new("state");
+    for args in [&[][..], &["--fn", "cobrar", "--args", "[42]"]] {
+        let mut command = Command::new("node");
+        command
+            .arg(&script)
+            .args(args)
+            .arg("--checkpoint")
+            .arg(&state.0);
+        assert_eq!(
+            Finished::of(&mut command).expect_code(0).stdout,
+            "importado\n"
+        );
+        assert!(!state.0.exists());
+    }
+}

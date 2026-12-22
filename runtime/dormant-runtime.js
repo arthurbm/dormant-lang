@@ -190,8 +190,13 @@ function describeThrown(thrown) {
 function adopt(value, type, path) {
   if (type.endsWith("[]") && Array.isArray(value)) {
     const element = type.slice(0, -2);
-    // O `from` visita também os buracos de `[1, , 2]`, que o `map` pula.
-    return Array.from(value, (item, index) => adopt(item, element, `${path}[${index}]`));
+    // A cópia é pela posição, como o programa lê a lista. O array pode ter
+    // outro iterador, e o `map` pularia os buracos de `[1, , 2]`.
+    return Array.from({ length: value.length }, (_, index) => {
+      const at = `${path}[${index}]`;
+      if (Object.hasOwn(value, index)) return adopt(value[index], element, at);
+      throw new TypeError(`em ${at}: esperava ${element}, veio um buraco`);
+    });
   }
   switch (type) {
     case "int":
@@ -435,13 +440,25 @@ function linkTarget(path) {
 // Guarda o Checkpoint num arquivo. Se `path` é um link simbólico, o Checkpoint
 // é o alvo dele.
 export function fileStore(path) {
+  // Um Step externo pode trocar o diretório do processo, e o Checkpoint não
+  // pode mudar de lugar no meio da execução. O texto é só emendado, porque o
+  // `path.resolve` apagaria `link/..` (ver `linkTarget`).
+  const file = isAbsolute(path) ? path : `${process.cwd()}/${path}`;
   return {
     load() {
+      let bytes;
       try {
-        return fs.readFileSync(path, "utf8");
+        bytes = fs.readFileSync(file);
       } catch (err) {
-        if (err.code === "ENOENT" && fs.existsSync(dirname(linkTarget(path)))) return null;
+        if (err.code === "ENOENT" && fs.existsSync(dirname(linkTarget(file)))) return null;
         throw new UsageError(`${path}: não consegui abrir o Checkpoint: ${err.message}`);
+      }
+      // Lido direto como texto, um byte estragado viraria `\ufffd`, e a
+      // execução seguiria com um valor que o programa nunca produziu.
+      try {
+        return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+      } catch {
+        throw new CheckpointError("o arquivo não é um Checkpoint: não está em UTF-8");
       }
     },
     // Escreve num arquivo ao lado e o renomeia, o que o sistema faz de uma vez
@@ -457,7 +474,7 @@ export function fileStore(path) {
     save(text) {
       let temporary;
       try {
-        const target = linkTarget(path);
+        const target = linkTarget(file);
         temporary = `${target}.${randomUUID()}.tmp`;
         fs.writeFileSync(temporary, text, { flag: "wx", flush: true });
         fs.renameSync(temporary, target);
@@ -490,10 +507,12 @@ export function isEntryPoint(url) {
   const module = fileURLToPath(url);
   const [, script] = process.argv;
   if (script === undefined) return false;
-  // O Node aceita o caminho sem a extensão, e o do módulo já vem sem links.
-  return [script, `${script}.js`].some(
-    (path) => fs.existsSync(path) && fs.realpathSync(path) === fs.realpathSync(module),
+  // O Node aceita o caminho sem a extensão, mas só a acrescenta se não há um
+  // arquivo com o nome exato. O caminho do módulo já vem sem links.
+  const main = [script, `${script}.js`].find((path) =>
+    fs.statSync(path, { throwIfNoEntry: false })?.isFile(),
   );
+  return main !== undefined && fs.realpathSync(main) === fs.realpathSync(module);
 }
 
 // Executa o que a linha de comando pede e encerra o processo.

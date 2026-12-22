@@ -10,7 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use common::cli::dormant;
-use common::durable::{Finished, Run, TempPath, crash_at_every_point};
+use common::durable::{Executor, Finished, Run, TempPath, crash_at_every_point};
 use common::snapshot::{Snapshot, TempDir};
 use serde_json::{Value as Json, json};
 
@@ -381,7 +381,7 @@ fn a_fronteira_recusa_o_que_nao_e_do_tipo_declarado() {
         (
             "inteiros",
             "[1, , 3]",
-            "int[]`: em [1]: esperava int, veio undefined",
+            "int[]`: em [1]: esperava int, veio um buraco",
         ),
         (
             "inteiros",
@@ -563,4 +563,54 @@ fn um_step_que_nunca_termina_sai_com_1_e_continua_pendente() {
     let slow = "new Promise((resolve) => setTimeout(resolve, 50, 7))";
     fs::write(program.dir().join("app.js"), steps_module("inteiro", slow)).unwrap();
     assert_eq!(run.process(&[]).expect_code(0).stdout, "7\n");
+}
+
+/// Um Step externo pode trocar o diretório do processo. O Checkpoint continua
+/// no caminho pedido, e o Step não repete.
+#[test]
+fn trocar_o_diretorio_num_step_nao_muda_o_checkpoint_de_lugar() {
+    let program = sibling(
+        "export async function mover(): Promise<int> { \"use step\"; return 1; }
+         export async function w(): Promise<int> { \"use workflow\"; const x = await mover(); return x; }",
+        "export async function mover() { console.log('efeito'); process.chdir('outro'); return 42; }",
+    );
+    let dir = TempDir::new("cwd");
+    fs::create_dir(dir.0.join("outro")).unwrap();
+    let other = dir.0.join("outro/c.json");
+    fs::write(&other, "do usuário").unwrap();
+    let mut outputs = Vec::new();
+    for _ in 0..2 {
+        let mut command = program.command("w", "[]", Path::new("c.json"));
+        outputs.push(
+            Finished::of(command.current_dir(&dir.0))
+                .expect_code(0)
+                .stdout,
+        );
+    }
+    assert_eq!(outputs, ["efeito\n42\n", "42\n"]);
+    assert_eq!(fs::read_to_string(&other).unwrap(), "do usuário");
+}
+
+#[test]
+fn a_lista_de_um_step_e_lida_pela_posicao() {
+    let source = "export async function ler(): Promise<int[]> { \"use step\"; return [1]; }
+         export async function vazios(): Promise<void[]> { \"use step\"; return []; }
+         export async function w(): Promise<int> { \"use workflow\"; const xs = await ler(); return xs[0]; }
+         export async function v(): Promise<int> { \"use workflow\"; const xs = await vazios(); return 1; }";
+    let program = sibling(
+        source,
+        "export async function ler() {
+           const xs = [1, 2];
+           xs[Symbol.iterator] = () => [9].values();
+           return xs;
+         }
+         export async function vazios() { return [undefined, , undefined]; }",
+    );
+    assert_eq!(crash_at_every_point(&program, "w", "[]"), ["", "1\n"]);
+    let out = Run::new(&program, "v", "[]").process(&[]).expect_code(1);
+    assert!(
+        out.stderr.contains("em [1]: esperava void, veio um buraco"),
+        "{}",
+        out.stderr
+    );
 }

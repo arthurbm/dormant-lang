@@ -601,3 +601,21 @@ fn a_gravacao_nao_deixa_arquivo_temporario() {
     bill_at(&program, &state, &["--crash-after", "2"], CRASHED);
     assert_eq!(names_in(&dir), ["c.json"]);
 }
+
+/// Um byte estragado dentro de um texto deixa o JSON válido. Trocá-lo por
+/// `\u{fffd}` faria o Step rodar com um valor que o programa nunca produziu.
+#[test]
+fn checkpoint_que_nao_esta_em_utf8_e_recusado_e_fica_intacto() {
+    let program = Snapshot::build(INVOICE);
+    let run = bill_stopped_at(&program, 3);
+    let mut bytes = fs::read(&run.state.0).unwrap();
+    // O valor de `fatura`, e não o nome da variável.
+    let text = b"fatura-42";
+    let at = bytes.windows(text.len()).position(|part| part == text);
+    bytes[at.unwrap()] = 0xff;
+    fs::write(&run.state.0, &bytes).unwrap();
+    let out = run.process(&[]).expect_code(1);
+    assert_eq!(out.stdout, "");
+    assert!(out.stderr.contains("não está em UTF-8"), "{}", out.stderr);
+    assert_eq!(fs::read(&run.state.0).unwrap(), bytes);
+}
