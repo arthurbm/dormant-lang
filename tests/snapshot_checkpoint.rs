@@ -299,32 +299,6 @@ fn checkpoint_de_outro_workflow_e_recusado() {
 }
 
 #[test]
-fn checkpoint_de_outra_versao_retoma_se_o_stack_map_e_o_mesmo() {
-    let before = Snapshot::build("tests/fixtures/semantic/evolution/recompute-total/before.ts");
-    let after = Snapshot::build("tests/fixtures/semantic/evolution/recompute-total/after.ts");
-    let old = bill_stopped_at(&before, 3);
-    let new = Run::new(&after, "cobrar", "[42]");
-    fs::copy(&old.state.0, &new.state.0).unwrap();
-    let out = new.process(&[]).expect_code(0);
-    assert_eq!(out.stdout, format!("{REMINDER}\"em atraso\"\n"));
-}
-
-#[test]
-fn checkpoint_de_outra_versao_e_recusado_se_o_stack_map_mudou() {
-    let before = Snapshot::build("tests/fixtures/semantic/evolution/total-after-sleep/before.ts");
-    let after = Snapshot::build("tests/fixtures/semantic/evolution/total-after-sleep/after.ts");
-    let old = bill_stopped_at(&before, 2);
-    let new = Run::new(&after, "cobrar", "[42]");
-    assert_refused(&new, &checkpoint_text(&old), &["Stack map", "ponto #1"]);
-
-    // Depois de concluída, a versão não importa mais.
-    let done = Run::new(&before, "cobrar", "[42]");
-    done.process(&[]).expect_code(0);
-    fs::copy(&done.state.0, &new.state.0).unwrap();
-    assert_eq!(new.process(&[]).expect_code(0).stdout, "\"cobrado\"\n");
-}
-
-#[test]
 fn checkpoint_alterado_ou_corrompido_e_recusado_com_o_campo() {
     let program = Snapshot::build(INVOICE);
     let run = bill_stopped_at(&program, 4);

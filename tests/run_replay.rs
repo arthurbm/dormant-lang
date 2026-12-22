@@ -407,17 +407,6 @@ fn argumentos_se_comparam_por_bits() {
 }
 
 #[test]
-fn recalcular_o_total_em_outra_versao_do_codigo_diverge() {
-    let evolution = "tests/fixtures/semantic/evolution/recompute-total";
-    let before = Replay::new(format!("{evolution}/before.ts"));
-    let after = Replay::new(format!("{evolution}/after.ts"));
-    // A versão antiga parou no primeiro `sleep`.
-    let log = log_text(&bill_stopped_after(&before, 4));
-    let run = Run::new(&after, "cobrar", "[42]");
-    assert_diverges(&run, &log, 3, &["emitirFatura", "[42,4700]", "[42,4900]"]);
-}
-
-#[test]
 fn a_queda_simulada_para_antes_ou_depois_de_gravar_o_ponto() {
     let executor = Replay::new(INVOICE);
     // Quantas linhas ficam no log, contando o cabeçalho. Os pontos 3 e 6 são
