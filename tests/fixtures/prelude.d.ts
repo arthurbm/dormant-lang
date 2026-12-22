@@ -5,6 +5,7 @@ type int = number;
 type float = number;
 
 declare function sleep(ms: int): Promise<void>;
+declare function idiv(a: int, b: int): int;
 
 declare const SEGUNDO: int;
 declare const MINUTO: int;
