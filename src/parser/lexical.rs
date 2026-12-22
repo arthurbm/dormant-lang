@@ -36,6 +36,13 @@ fn is_digit(c: char) -> bool {
     c.is_ascii_digit()
 }
 
+/// Os quatro caracteres que acabam uma linha em JavaScript, e com ela um
+/// comentário `//`. Parar só no `\n` faria o Dormant ler como comentário um
+/// código que o JavaScript executa.
+pub(crate) fn is_line_terminator(c: char) -> bool {
+    matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}')
+}
+
 /// `whitespace` e `comment`: zero ou mais espaços (`[ \t\r\n]`) e comentários
 /// de linha (`// …` até o fim da linha), descartados.
 pub fn ws(input: &str) -> IResult<&str, ()> {
@@ -43,7 +50,7 @@ pub fn ws(input: &str) -> IResult<&str, ()> {
         (),
         many0(alt((
             multispace1,
-            recognize(pair(tag("//"), take_till(|c| c == '\n'))),
+            recognize(pair(tag("//"), take_till(is_line_terminator))),
         ))),
     )
     .parse(input)

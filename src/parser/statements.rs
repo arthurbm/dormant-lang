@@ -16,7 +16,7 @@ use nom::{
 
 use crate::ast::{Block, DeclKind, Else, If, Stmt, Value};
 use crate::parser::expressions::expr;
-use crate::parser::lexical::{ident, keyword, semicolon, symbol};
+use crate::parser::lexical::{ident, is_line_terminator, keyword, semicolon, symbol};
 use crate::parser::program::type_;
 
 /// `Stmt ::= VarDecl | Assign | If | While | Return | ExprStmt`
@@ -141,12 +141,17 @@ pub fn while_stmt(input: &str) -> IResult<&str, Stmt> {
 }
 
 /// `Return ::= "return" Expr? ";"`
+///
+/// Em JavaScript, uma quebra de linha depois do `return` o encerra, e a
+/// expressão da linha seguinte vira outro comando. Aqui todo comando acaba em
+/// `;`, então o que falta nesse caso é o `;`.
 pub fn return_stmt(input: &str) -> IResult<&str, Stmt> {
-    map(
-        preceded(keyword("return"), cut(terminated(opt(expr), semicolon))),
-        Stmt::Return,
-    )
-    .parse(input)
+    let (rest, word) = keyword("return").parse(input)?;
+    let gap = &input[word.len()..input.len() - rest.len()];
+    if gap.contains(is_line_terminator) {
+        return map(cut(semicolon), |_| Stmt::Return(None)).parse(rest);
+    }
+    map(cut(terminated(opt(expr), semicolon)), Stmt::Return).parse(rest)
 }
 
 /// `Block ::= "{" Stmt* "}"`

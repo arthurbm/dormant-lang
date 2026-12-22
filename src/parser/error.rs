@@ -4,7 +4,7 @@ use std::fmt;
 
 use nom::error::ErrorKind;
 
-use crate::parser::lexical::{EXPECTED_SEMICOLON, RESERVED, is_ident_char};
+use crate::parser::lexical::{EXPECTED_SEMICOLON, RESERVED, is_ident_char, is_line_terminator};
 
 /// Um erro de sintaxe. A linha e a coluna contam a partir de 1, e a coluna
 /// conta caracteres, não bytes.
@@ -41,10 +41,16 @@ impl ParseError {
             offset = end_of_previous_token(source, offset);
         }
         let (line, column) = line_and_column(source, offset);
+        let mut message = message(rest, kind);
+        if kind == EXPECTED_SEMICOLON && splits_return(&source[..offset], &source[offset..]) {
+            message.push_str(
+                " (em JavaScript, uma quebra de linha logo depois do `return` o encerra)",
+            );
+        }
         ParseError {
             line,
             column,
-            message: message(rest, kind),
+            message,
         }
     }
 }
@@ -58,6 +64,16 @@ fn end_of_previous_token(source: &str, offset: usize) -> usize {
     source[..offset]
         .trim_end_matches([' ', '\t', '\r', '\n'])
         .len()
+}
+
+/// Se o `;` faltou entre um `return` e a expressão da linha seguinte.
+fn splits_return(before: &str, after: &str) -> bool {
+    let is_return = before
+        .strip_suffix("return")
+        .is_some_and(|before| !before.ends_with(is_ident_char));
+    let next = after.trim_start();
+    let gap = &after[..after.len() - next.len()];
+    is_return && gap.contains(is_line_terminator) && !next.starts_with('}')
 }
 
 /// A mensagem: o que foi encontrado no ponto da falha, com o que faltou

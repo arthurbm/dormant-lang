@@ -6,6 +6,8 @@
 //! sempre um símbolo. Uma regex com aspas, crases ou chaves desequilibradas
 //! confunde a leitura.
 
+use crate::parser::lexical::is_line_terminator;
+
 /// Um erro da água: o byte em que está e a mensagem.
 #[derive(Debug)]
 pub struct WaterError {
@@ -74,7 +76,7 @@ impl<'a> Lexer<'a> {
     pub fn new(source: &'a str) -> Lexer<'a> {
         // A linha `#!/usr/bin/env node` só existe no começo do arquivo.
         let shebang = source.starts_with("#!");
-        let pos = shebang.then(|| source.find('\n').unwrap_or(source.len()));
+        let pos = shebang.then(|| source.find(is_line_terminator).unwrap_or(source.len()));
         Lexer {
             source,
             pos: pos.unwrap_or(0),
@@ -152,14 +154,14 @@ impl<'a> Lexer<'a> {
             let text = rest.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
             self.pos += rest.len() - text.len();
             if text.starts_with("//") {
-                self.pos += text.find('\n').unwrap_or(text.len());
+                self.pos += text.find(is_line_terminator).unwrap_or(text.len());
             } else if let Some(comment) = text.strip_prefix("/*") {
                 let Some(end) = comment.find("*/") else {
                     return Err(unbalanced(self.pos, "comentário sem fechar"));
                 };
                 self.pos += 2 + end + 2;
             } else {
-                return Ok(self.source[start..self.pos].contains(['\n', '\r']));
+                return Ok(self.source[start..self.pos].contains(is_line_terminator));
             }
         }
     }
