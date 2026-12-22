@@ -317,7 +317,7 @@ Entre a fonte e o alvo fica o TAC: o caminho de compilação é Dormant → AST 
 | **Tipos básicos** | `int`, `float`, `boolean`, `string` e listas (`int[]`, `string[]`, …) |
 | **Comandos** | `let`/`const`, `if`/`else`, `while`, `return`, chamadas; `await` de steps e `sleep` no nível de comando do workflow |
 | **Expressões** | Literais, operadores aritméticos, relacionais e lógicos, chamadas de função, literais e indexação de listas |
-| **Prelúdio (stdlib)** | `sleep`, unidades de tempo (`SEGUNDO`, `MINUTO`, `HORA`, `DIA`), `console.log` e declarações de `int`/`float` como aliases de `number` |
+| **Prelúdio (stdlib)** | `sleep`, `idiv` (divisão inteira), unidades de tempo (`SEGUNDO`, `MINUTO`, `HORA`, `DIA`), `console.log` e declarações de `int`/`float` como aliases de `number` |
 
 ### 6.1 Subconjunto sintático, semântica estendida
 
@@ -328,16 +328,24 @@ A compatibilidade é buscada em três níveis:
 | Nível | Significado | Como é obtido |
 |---|---|---|
 | **Sintático** | O parser do TypeScript aceita o arquivo | Diretivas são strings; o resto é TypeScript comum |
-| **De tipos** | O `tsc` aceita o arquivo sem erros | Prelúdio com `type int = number`, `type float = number`, `sleep` etc. |
+| **De tipos** | O `tsc` aceita o arquivo sem erros | Prelúdio com `type int = number`, `type float = number`, `sleep`, `idiv` etc. |
 | **Semântico** | Sem reinícios, executar como TypeScript comum num motor JavaScript dá o mesmo resultado | Base dos **testes diferenciais** (Seção 9) |
 
 Uma decisão fechada para preservar o terceiro nível envolve a semântica numérica e de operadores. O operador `/` sempre produz `float`, com divisão inteira fornecida por `idiv(a: int, b: int): int` no prelúdio. Valores `int` sofrem promoção implícita para `float` quando um `float` é esperado, o operador `+` aceita concatenação de `string` com escalares (`int`, `float`, `boolean`), e igualdade (`===`/`!==`) entre listas é proibida porque o JavaScript compara referências enquanto o Checkpoint em JSON serializa por valor.
+
+Outras regras existem pelo mesmo motivo, para que um programa aceito não se comporte de outro jeito em JavaScript:
+
+- **Listas são invariantes.** Uma `int[]` não serve onde se espera `float[]`, embora um `int` sirva onde se espera `float`. A exceção aparente é o literal: em `const xs: float[] = [1, 2]` a lista ainda não tem tipo, e cada elemento é promovido. Sem anotação, `[1, 2.5]` é `float[]`, e `[]` é recusada quando nada no contexto diz de que ela é.
+- **`<`, `<=`, `>` e `>=` só comparam números.** O JavaScript ordena strings por unidades UTF-16, e o Rust, por bytes UTF-8; as duas ordens discordam fora do plano básico do Unicode.
+- **Escapes de string são uma lista fechada:** `\"`, `\\`, `\n`, `\r`, `\t`, `\0` e `\uXXXX`. Um caractere fora do plano básico, como um emoji, pode ser escrito direto ou com o par de *surrogates* (dois `\uXXXX` seguidos). Metade de um par é recusada, porque não existe em UTF-8 e se perderia no Checkpoint.
+- **Um nome vale para o bloco inteiro.** Em JavaScript, um `const x` cobre o `x` de fora desde a chave que abre o bloco, e ler `x` antes da declaração é erro de execução (a *temporal dead zone*). O verificador recusa essa leitura em vez de usar a variável de fora. Parâmetros e corpo da função são um escopo só.
+- **`while (true)` conta como caminho que nunca termina** na regra do `return` obrigatório, como no `tsc`, já que a linguagem não tem `break`. Outras condições constantes não são avaliadas.
 
 ### 6.2 Regras específicas do verificador de tipos
 
 Além das regras usuais (tipos de operadores, chamadas, imutabilidade de `const`, retorno obrigatório em funções não-`void` e rejeição de identificadores reservados do JavaScript), o verificador impõe:
 
-1. **Efeitos colaterais, inclusive `console.log`, apenas dentro de Steps e de funções auxiliares impuras chamadas por eles.** A pureza das funções auxiliares é inferida por ponto fixo sobre o grafo de chamadas em três classes (`Pure`, `MayTrap` e `Impure`), e um Workflow só pode chamar auxiliares `Pure` ou `MayTrap` ([ADR 0006](adr/0006-e3-e4-contracts-and-islands.md)).
+1. **Efeitos colaterais, inclusive `console.log`, apenas dentro de Steps e de funções auxiliares impuras chamadas por eles.** A pureza das funções auxiliares é inferida por ponto fixo sobre o grafo de chamadas em três classes (Seção 7.2), e um Workflow só pode chamar auxiliares `Pure` ou `MayTrap` ([ADR 0006](adr/0006-e3-e4-contracts-and-islands.md)).
 2. **`await` apenas de Steps e de `sleep`**, na raiz de um comando de nível superior do Workflow (nunca dentro de `if`/`while` nem em subexpressões). Funções com `"use workflow"` ou `"use step"` precisam ser `async` e retornar `Promise<T>`, e chamar um Step sem `await` é erro estático.
 3. **Sem composição direta de Workflow chamando outro Workflow na v1**, mantendo uma máquina de estados por execução durável ([ADR 0004](adr/0004-v1-scope-cuts.md)).
 4. **Tudo o que estiver vivo num Ponto de suspensão deve ser serializável.** Na v1 todos os tipos de valor (`int`, `float`, `boolean`, `string` e listas) são; `Promise<T>` não é tipo de valor armazenável, e a regra passa a ter efeito mais amplo quando a linguagem crescer (Seção 8).
@@ -412,6 +420,54 @@ As setas indicam quem chama quem; a tracejada é a única volta: `VarDecl` usa a
 - **A AST garante a regra do `await`.** `await` só existe em `Value ::= "await"? Expr`, que aparece em declarações, atribuições e comandos de expressão. Como `Expr` não tem caso para `await`, `g(await f())` é recusado na sintaxe e nem pode ser representado. A AST não guarda posições por enquanto, e as strings guardam o texto como foi escrito, com os escapes intactos.
 - **Erros com linha e coluna.** O `nom` informa o resto da entrada no ponto da falha; o offset é o tamanho total menos o desse resto, convertido em linha e coluna (contadas a partir de 1, em caracteres). Quando falta um `;`, a posição recua até o fim do token anterior, onde o `;` devia estar. O parser para no primeiro erro.
 
+### 7.2 Organização do verificador (Entrega 3)
+
+O verificador recebe a AST e devolve a `TypedProgram` (a árvore tipada, em `src/typed.rs`) ou a lista dos erros semânticos. Ele não anota a AST: **elabora** outra árvore, em que tudo o que dependia de contexto já está decidido. O interpretador e a geração de TAC partem dela, e por isso não procuram nomes, não inferem tipos e não precisam tratar o que a linguagem proíbe.
+
+```mermaid
+flowchart LR
+    AST["AST"] --> SIG
+    subgraph C["src/checker/"]
+        direction LR
+        SIG["1ª passada: signatures<br/>assinaturas"] --> BODY["2ª passada:<br/>statements, suspensions,<br/>expressions"]
+        PUR["purity<br/>grafo de chamadas"] --> SIG
+        SC["scopes, names, escapes"] --> BODY
+    end
+    AST --> PUR
+    BODY --> TP["TypedProgram<br/>(src/typed.rs)"]
+    BODY -.->|"erros"| ERR["SemanticError<br/>função, símbolo, mensagem"]
+```
+
+**Duas passadas.** A primeira coleta as assinaturas de todas as funções; a segunda verifica os corpos. Sem a primeira, uma função não poderia chamar outra declarada mais abaixo no arquivo.
+
+**O que muda da AST para a árvore tipada:**
+
+| Na AST | Na `TypedProgram` |
+|---|---|
+| Uma lista de funções, com ou sem diretiva | Workflows, Steps e auxiliares em listas separadas, cada um com o que é só dele |
+| Um nome de variável | `VarId`, único na função. Duas variáveis `x` em blocos diferentes têm `VarId`s diferentes, e o nome do fonte fica guardado para o Stack map |
+| `await` em qualquer declaração, atribuição ou comando | `StepCall` ou `Sleep`, com o `suspensionId` contado de 0 na ordem do fonte. Eles só cabem no nível superior de um Workflow: um comando dentro de `if` não consegue representar uma suspensão |
+| `int` usado onde se espera `float` | Um nó `Promote` em volta da expressão. Só o resultado de um Step guardado numa variável `float` não tem nó; ali a promoção se deduz dos dois tipos |
+| `+` | `Add` (soma) ou `Concat` (concatenação) |
+| `idiv(a, b)`, `DIA`, `console.log(x)` | Um operador, um literal e um nó `Log` |
+| Texto da string como foi escrito | O valor, com os escapes decodificados |
+
+O corpo de um Step pode ser `Local` ou `External`. No segundo caso só a assinatura é conhecida, e o verificador confere as chamadas contra ela; é o que o modo `--islands` usa.
+
+**Literais de lista em duas etapas.** O tipo de quase toda expressão se descobre de baixo para cima. Um literal de lista é a exceção, porque `[1, 2]` pode ser `int[]` ou `float[]`. O verificador monta primeiro um rascunho, em que a lista ainda não tem tipo, e o fixa quando o contexto (uma anotação, um parâmetro, um retorno) diz qual é. Sem contexto, usa o menor tipo que serve para todos os elementos.
+
+**Pureza em três classes.** A pureza de uma auxiliar diz o que uma chamada a ela pode causar além de devolver um valor:
+
+| Classe | O corpo tem | Consequência |
+|---|---|---|
+| `Pure` | Só cálculo e chamadas a outras `Pure` | Se ninguém usa o resultado, a chamada pode ser removida |
+| `MayTrap` | `while`, recursão, `idiv`, `%` ou indexação | Pode falhar ou não terminar: um Workflow pode chamá-la, mas o otimizador não pode removê-la |
+| `Impure` | `console.log` | Só Steps podem chamá-la |
+
+A classe depende também das funções chamadas, que podem chamar a primeira de volta. O cálculo é um **ponto fixo**: parte do que cada corpo chama diretamente e repete "eu alcanço o que elas alcançam" até nada mais mudar. Uma auxiliar que alcança a si mesma é recursiva, e a classe final é a pior entre as de tudo o que ela alcança.
+
+**Erros.** A AST não guarda posições, então um erro semântico é localizado pela função e pelo símbolo (``função `principal`: `console.log`: …``). O verificador relata todos os erros, na ordem do fonte. Uma declaração com erro deixa a variável marcada, e os usos dela não geram outros erros em cascata.
+
 ## 8. Escopo da primeira versão
 
 **Fora da primeira versão:**
@@ -434,7 +490,7 @@ As setas indicam quem chama quem; a tracejada é a única volta: `VarDecl` usa a
 
 ## 9. Estratégia de testes
 
-- **Testes do parser e do verificador de tipos** (`cargo test`): programas válidos, com a AST esperada, e inválidos, com as mensagens de erro esperadas.
+- **Testes do parser e do verificador de tipos** (`cargo test`): programas válidos, com a AST esperada, e inválidos, com as mensagens de erro esperadas. Os programas do verificador ficam em `tests/fixtures/semantic/`, e os aceitos também passam pelo `tsc`.
 - **Testes diferenciais:** o mesmo programa executado (a) como TypeScript comum num motor JavaScript, (b) no interpretador do Dormant e (c) compilado; as saídas devem coincidir quando não há reinícios.
 - **Testes de retomada:** para cada ponto de suspensão de um programa, interromper a execução naquele ponto, retomar, e verificar que a saída final é a mesma de uma execução sem interrupções, tanto no replay quanto no snapshot.
 - **Testes de compatibilidade:** pares de versões de um mesmo Workflow, com os Pontos de suspensão que o diagnóstico deve apontar como incompatíveis (ou nenhum).
