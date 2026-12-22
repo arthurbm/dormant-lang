@@ -547,6 +547,55 @@ Num `sleep`, `step` é `null`. O `suspensionId` e o resto do Workflow ficam de f
 
 **Effect set refinado.** São os Steps dos `StepCall` que algum caminho do CFG alcança. Sem otimizações, ele só difere do conservador quando há código depois de um `return` ou de um `while (true)`. A propagação de constantes o reduz mais (Seção 4.3), e o cálculo é o mesmo.
 
+### 7.5 Organização do interpretador e do Replay (Entrega 3)
+
+`dormant run` executa um Workflow direto da `TypedProgram`, sem gerar código. O interpretador é do tipo *tree-walking*: para avaliar um nó da árvore, avalia os filhos e combina os valores. Fica em `src/interpreter/`, em três partes:
+
+```mermaid
+flowchart LR
+    TP["TypedProgram"] --> RUN
+    subgraph I["src/interpreter/"]
+        direction LR
+        RUN["mod<br/>percorre o Workflow e<br/>trata os Pontos de suspensão"] --> EV["eval<br/>expressões, comandos,<br/>Steps e auxiliares"]
+        RUN --> LOG["log<br/>grava, relê e confere"]
+        RUN --> CL["clock<br/>espera até um instante"]
+    end
+    LOG <--> F["log .jsonl"]
+    EV --> OUT["stdout"]
+```
+
+A avaliação (`eval`) não sabe que existe um log. Só o nível superior do Workflow tem Pontos de suspensão, e é ali que o log entra.
+
+**O log.** É um arquivo JSON Lines (um objeto JSON por linha). A primeira linha diz o que foi pedido, e cada Ponto de suspensão atingido acrescenta uma:
+
+```json
+{"kind":"header","workflow":"cobrar","args":[42]}
+{"kind":"step","index":0,"suspensionId":0,"name":"buscarValor","args":[42],"result":4200}
+{"kind":"step","index":1,"suspensionId":1,"name":"emitirFatura","args":[42,4700],"result":"fatura-42-4700"}
+{"kind":"sleep","index":2,"suspensionId":2,"durationMs":259200000,"wakeAt":1793000000000}
+```
+
+O Step é gravado **depois** do efeito, porque o resultado só existe então. O `sleep` é gravado **antes** da espera, com o instante absoluto de acordar (`wakeAt`, em milissegundos desde 1970). Assim o tempo em que o processo ficou parado também conta, e a retomada espera só o que falta.
+
+**A retomada.** O corpo do Workflow roda de novo desde o início. Em cada Ponto de suspensão, o interpretador consome o próximo evento do log:
+
+```mermaid
+flowchart TB
+    P["Ponto de suspensão"] --> Q{"há evento<br/>no log?"}
+    Q -->|"não"| N["executa o efeito<br/>e grava a linha"]
+    Q -->|"sim"| C{"é o evento que o<br/>código pede agora?"}
+    C -->|"sim"| R["usa o resultado do log<br/>ou espera o que falta"]
+    C -->|"não"| D["ReplayDivergenceError"]
+```
+
+São conferidos a espécie, o `index`, o `suspensionId`, o nome, os argumentos, a duração e o tipo do resultado, além do cabeçalho. Argumentos se comparam por bits (Seção 7.3). Evento sobrando depois do `return` também é divergência. A mensagem cita a linha do log e os dois lados: `args de emitirFatura: o log tem [42,4700], o código atual pede [42,4900]`.
+
+**Quedas.** Uma queda no meio da escrita só estraga a última linha. Ao reabrir o log, uma última linha sem quebra e cortada é descartada; se só faltava a quebra, o evento é aproveitado. Uma linha completa e ilegível não vem de uma queda, e é divergência.
+
+Entre o efeito de um Step e a gravação da linha existe um intervalo. Se o processo morre nele, a retomada não tem como saber que o efeito aconteceu e o executa de novo: a garantia é **pelo menos uma vez** (*at-least-once*). As opções `--crash-after <n>` e `--crash-before <n>` simulam a morte do processo (código de saída `3`) depois e antes da gravação do `n`-ésimo Ponto de suspensão novo, e `--time-scale <fator>` divide a duração dos `sleep`s.
+
+**Erros de execução.** Divisão inteira ou resto por zero e índice fora dos limites encerram a execução com código `1`, e o log fica como estava antes do Step que falhou. O mesmo vale para a recursão sem fim: a recursão do programa vira recursão do interpretador, que por isso roda numa pilha própria e conta os nós da árvore em avaliação, parando antes que ela acabe. Um laço infinito não é detectado.
+
 ## 8. Escopo da primeira versão
 
 **Fora da primeira versão:**
