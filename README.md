@@ -39,18 +39,36 @@ O Dormant gera essa máquina de estados a partir de código linear, usando **an�
 
 Pipeline: parser ([`nom`](https://github.com/rust-bakery/nom), parser combinators em Rust) → verificador de tipos → interpretador com replay · e, no compilador, TAC → otimizações (propagação de constantes, eliminação de código morto, subexpressões comuns) → liveness nos pontos de suspensão → JavaScript gerado a partir do TAC.
 
-Interface: uma CLI. `dormant parse arquivo.ts` (imprime a AST) já existe; `dormant build arquivo.ts` (compila) vem na Entrega 4.
+Interface: uma CLI com cinco subcomandos.
+
+| Comando | O que faz |
+|---|---|
+| `dormant parse` | Imprime a AST |
+| `dormant check` | Verifica tipos e durabilidade e lista os Steps que cada Workflow pode chamar |
+| `dormant run` | Interpreta um Workflow, com retomada por Replay |
+| `dormant build` | Compila para JavaScript, com retomada por Snapshot |
+| `dormant compat` | Diz, antes do deploy, se os Checkpoints de uma versão retomam em outra |
 
 O diagrama do pipeline, com a Entrega de cada etapa, está em [`docs/diagrams/pipeline.excalidraw`](docs/diagrams/pipeline.excalidraw) (abra no [Excalidraw](https://excalidraw.com) ou na extensão do VS Code).
 
 ## Como rodar
 
-Requer Rust (`cargo`).
+Requer Rust (`cargo`). O JavaScript gerado e parte dos testes requerem Node 22.18 ou mais novo.
 
 ```sh
 cargo run -- parse tests/fixtures/valid/invoice.ts   # imprime a AST do Workflow da fatura
-cargo test                                            # testes do parser e da CLI
-cargo test --test tsc -- --ignored                    # opcional: confere os exemplos no tsc (requer Node)
+cargo run -- check tests/fixtures/valid/invoice.ts   # verifica e imprime o Effect set
+cargo test                                            # a suíte completa
+cargo test -- --ignored                               # opcional: confere os exemplos no tsc (requer rede)
+```
+
+Para ver um Workflow sobreviver a uma queda, compile a fatura, derrube a execução no primeiro `sleep` e rode de novo. O `--time-scale` encurta as esperas:
+
+```sh
+cargo run -- build tests/fixtures/valid/invoice.ts -o target/invoice
+node target/invoice/invoice.js --fn cobrar --args '[42]' --checkpoint target/c.json --time-scale 1e9 --crash-after 3
+cat target/c.json    # só `fatura` está viva neste ponto
+node target/invoice/invoice.js --fn cobrar --checkpoint target/c.json --time-scale 1e9
 ```
 
 Num erro de sintaxe, `dormant parse` imprime `arquivo:linha:coluna: mensagem` e sai com código 1:
@@ -62,7 +80,7 @@ tests/fixtures/invalid/missing-semicolon.ts:2:12: esperava `;`, encontrou `conso
 
 ## Status
 
-Em desenvolvimento como projeto da disciplina de Construção de Compiladores (CIn-UFPE, 2026.2). A Entrega 2 está implementada: o parser da v1 em `nom` (`src/parser/`), a AST (`src/ast.rs`), a CLI `dormant parse` e a suíte de testes (`tests/`). A próxima etapa é o verificador de tipos e o interpretador com Replay. Veja o [roadmap](docs/roadmap.md).
+Em desenvolvimento como projeto da disciplina de Construção de Compiladores (CIn-UFPE, 2026.2). As quatro Entregas estão implementadas: parser, verificador de tipos, interpretador com Replay, e o compilador para JavaScript com otimizações e Snapshot. Veja o [roadmap](docs/roadmap.md).
 
 ## Documentação
 
