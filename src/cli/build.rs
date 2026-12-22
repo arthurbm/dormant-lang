@@ -4,7 +4,8 @@
 //! Com `--islands`, `<dir>/<arquivo>.js` é do `tsc`, e o módulo gerado vai ao
 //! lado, em `<dir>/<arquivo>.dormant.js`.
 
-use std::io;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -59,6 +60,13 @@ pub fn run(args: &[String]) -> ExitCode {
         ),
         (RUNTIME_FILE.to_string(), runtime()),
     ];
+    // As conferências abaixo olham o que já existe no diretório. Antes de ele
+    // existir, um caminho como `novo/..` não leva a lugar nenhum, e elas não
+    // veriam os arquivos que a gravação encontraria.
+    if let Err(err) = fs::create_dir_all(options.out_dir) {
+        eprintln!("{}: {err}", options.out_dir.display());
+        return super::usage_error();
+    }
     match package_json(options.out_dir) {
         Ok(None) => {}
         Ok(Some(contents)) => files.push(("package.json".to_string(), contents)),
@@ -116,16 +124,20 @@ fn parse_args(args: &[String]) -> Option<Options<'_>> {
 /// O `package.json` que falta em `dir` para o Node ler os `.js` de lá como
 /// módulos ESM, ou `None` se o que existe já basta. O diretório de saída pode
 /// ser o de um projeto, e o arquivo do projeto não é nosso para trocar.
-fn package_json(dir: &Path) -> Result<Option<String>, &'static str> {
-    let Ok(existing) = std::fs::read(dir.join("package.json")) else {
-        return Ok(Some("{\"type\":\"module\"}\n".to_string()));
+fn package_json(dir: &Path) -> Result<Option<String>, String> {
+    let existing = match fs::read(dir.join("package.json")) {
+        Ok(existing) => existing,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            return Ok(Some("{\"type\":\"module\"}\n".to_string()));
+        }
+        Err(err) => return Err(format!("não consegui ler o package.json: {err}")),
     };
     let is_module = serde_json::from_slice(&existing)
         .is_ok_and(|json: serde_json::Value| json["type"] == "module");
     if is_module {
         Ok(None)
     } else {
-        Err("o package.json já existe e não tem \"type\": \"module\"")
+        Err("o package.json já existe e não tem \"type\": \"module\"".to_string())
     }
 }
 
@@ -143,10 +155,26 @@ fn overwrites_source<'a>(options: &Options, files: &'a [(String, String)]) -> Op
 }
 
 /// Grava cada arquivo, dado pelo nome e pelo conteúdo, em `dir`.
+///
+/// O conteúdo vai para um arquivo ao lado, que depois toma o nome final. Se o
+/// nome já existe e é um link para outro arquivo, inclusive um *hard link* para
+/// o fonte, só o nome é trocado, e o outro arquivo fica como estava.
 fn write_files(dir: &Path, files: &[(String, String)]) -> io::Result<()> {
-    std::fs::create_dir_all(dir)?;
     for (name, contents) in files {
-        std::fs::write(dir.join(name), contents)?;
+        let temporary = dir.join(format!(".{name}.{}.tmp", std::process::id()));
+        // Só cria: um arquivo que já tenha esse nome não é nosso.
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)?;
+        let written = file
+            .write_all(contents.as_bytes())
+            .and_then(|()| fs::rename(&temporary, dir.join(name)));
+        if let Err(err) = written {
+            // O erro que importa é o da gravação.
+            let _ = fs::remove_file(&temporary);
+            return Err(err);
+        }
     }
     Ok(())
 }

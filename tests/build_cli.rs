@@ -309,3 +309,91 @@ L2:
         })
     );
 }
+
+/// O diretório de saída pode ainda não existir e, ainda assim, levar a um
+/// diretório com arquivos do usuário.
+#[test]
+fn build_confere_o_que_ha_no_destino_depois_de_criar_o_caminho() {
+    let dir = out_dir("caminho-novo");
+    fs::create_dir_all(&dir).unwrap();
+    let source = dir.join("prog.js");
+    fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join(INVOICE), &source).unwrap();
+    let before = fs::read_to_string(&source).unwrap();
+    let package = dir.join("package.json");
+    let build = |out: &str| {
+        let out = dir.join(out);
+        dormant(&[
+            "build",
+            source.to_str().unwrap(),
+            "-o",
+            out.to_str().unwrap(),
+        ])
+    };
+
+    let out = build("novo/..");
+    assert_eq!(out.code, Some(2));
+    assert!(
+        out.stderr.contains("sobrescreveria o próprio fonte"),
+        "{}",
+        out.stderr
+    );
+
+    fs::write(&package, r#"{"type":"commonjs"}"#).unwrap();
+    assert_eq!(build("outro/..").code, Some(2));
+    assert_eq!(
+        fs::read_to_string(&package).unwrap(),
+        r#"{"type":"commonjs"}"#
+    );
+    assert_eq!(fs::read_to_string(&source).unwrap(), before);
+}
+
+#[test]
+fn build_nao_escreve_atraves_de_links_na_saida() {
+    let dir = out_dir("links");
+    fs::create_dir_all(dir.join("out")).unwrap();
+    let source = dir.join("prog.ts");
+    fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join(INVOICE), &source).unwrap();
+    let before = fs::read_to_string(&source).unwrap();
+    let other = dir.join("outro.txt");
+    fs::write(&other, "do usuário").unwrap();
+    // Um nome da saída é o próprio fonte, e outro leva a um arquivo alheio.
+    fs::hard_link(&source, dir.join("out/prog.js")).unwrap();
+    std::os::unix::fs::symlink(&other, dir.join("out/dormant-runtime.js")).unwrap();
+
+    let out = dir.join("out");
+    assert_success(&dormant(&[
+        "build",
+        source.to_str().unwrap(),
+        "-o",
+        out.to_str().unwrap(),
+    ]));
+    assert_eq!(fs::read_to_string(&source).unwrap(), before);
+    assert_eq!(fs::read_to_string(&other).unwrap(), "do usuário");
+    assert!(
+        fs::read_to_string(out.join("prog.js"))
+            .unwrap()
+            .starts_with("// Gerado")
+    );
+    let leftovers = fs::read_dir(&out)
+        .unwrap()
+        .filter(|entry| {
+            let name = entry.as_ref().unwrap().file_name();
+            name.to_str().unwrap().ends_with(".tmp")
+        })
+        .count();
+    assert_eq!(leftovers, 0);
+}
+
+#[test]
+fn package_json_que_nao_da_para_ler_e_recusado() {
+    let dir = out_dir("package-ilegivel");
+    fs::create_dir_all(dir.join("package.json")).unwrap();
+    let out = dormant(&["build", INVOICE, "-o", dir.to_str().unwrap()]);
+    assert_eq!(out.code, Some(2));
+    assert!(
+        out.stderr.contains("não consegui ler o package.json"),
+        "{}",
+        out.stderr
+    );
+    assert!(!dir.join("invoice.js").exists());
+}
