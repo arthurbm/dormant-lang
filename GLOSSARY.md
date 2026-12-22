@@ -50,6 +50,30 @@ _Avoid_: Manifesto de Steps, permissões, capacidades, allowlist
 O programa que executa o JavaScript gerado pelo compilador: agenda os `sleep`s, chama os Steps e persiste os Checkpoints.
 _Avoid_: engine, motor
 
+## Arquivos mistos
+
+**Ilha**:
+Uma função que o modo `--islands` reconhece num arquivo TypeScript: um Workflow, lido inteiro, ou um Step externo, do qual só a assinatura é lida (da literatura de *Island Grammars*).
+_Avoid_: bloco Dormant, região
+
+**Água**:
+Tudo o que não é ilha num arquivo misto, inclusive o corpo dos Steps externos. O Dormant a atravessa sem entender, e quem a compila é o `tsc`.
+_Avoid_: resto, código estrangeiro
+
+**Step externo**:
+Um Step cujo corpo é TypeScript livre, fora do alcance do compilador. O Runtime confere o retorno dele contra o tipo declarado.
+_Avoid_: Step importado, Step nativo
+
+**Módulo irmão**:
+O arquivo `<arquivo>.dormant.js` que o Dormant gera ao lado do `<arquivo>.js` do `tsc`. Tem os Workflows e importa os Steps externos.
+_Avoid_: wrapper, bundle
+
+## Testes
+
+**Oráculo**:
+Quem diz a resposta certa num teste diferencial: o mesmo programa, executado como TypeScript comum no Node.
+_Avoid_: gabarito, referência
+
 ## Roadmap
 
 **Entrega**:

@@ -468,6 +468,8 @@ O corpo de um Step pode ser `Local` ou `External`. No segundo caso só a assinat
 | `MayTrap` | `while`, recursão, `idiv`, `%` ou indexação | Pode falhar ou não terminar: um Workflow pode chamá-la, mas o otimizador não pode removê-la |
 | `Impure` | `console.log` | Só Steps podem chamá-la |
 
+O verificador e o otimizador perguntam a mesma coisa em momentos diferentes: um classifica auxiliares, o outro decide se remove uma instrução. Quais operações podem falhar está escrito uma vez, em `src/operators.rs`, junto com o texto e o resultado de cada operador. Se fossem duas listas e um operador novo faltasse numa delas, a remoção de código morto apagaria um erro do programa.
+
 A classe depende também das funções chamadas, que podem chamar a primeira de volta. O cálculo é um **ponto fixo**: parte do que cada corpo chama diretamente e repete "eu alcanço o que elas alcançam" até nada mais mudar. Uma auxiliar que alcança a si mesma é recursiva, e a classe final é a pior entre as de tudo o que ela alcança.
 
 **Erros.** A AST não guarda posições, então um erro semântico é localizado pela função e pelo símbolo (``função `principal`: `console.log`: …``). O verificador relata todos os erros, na ordem do fonte. Uma declaração com erro deixa a variável marcada, e os usos dela não geram outros erros em cascata.

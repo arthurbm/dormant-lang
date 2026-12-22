@@ -28,5 +28,5 @@ Com o parser da Entrega 2 fechado e protegido por testes, as Entregas 3 e 4 prec
 ## Consequences
 
 - O compilador passa a ter cinco subcomandos (`parse`, `check`, `run`, `build`, `compat`). O subcomando `build` exige `-o <dir>`, preservando os testes existentes da CLI da Entrega 2.
-- O mesmo algoritmo genérico `solve_mfp` resolve duas análises em quadrantes opostos do Monotone Framework sobre o CFG de TAC, Variáveis vivas (backward com união, gerando o Stack map) e Available Expressions (forward com interseção, alimentando CSE sem atravessar Pontos de suspensão).
+- O mesmo algoritmo genérico `solve_mfp` resolve três análises do Monotone Framework sobre o CFG de TAC. Variáveis vivas (backward com união, gerando o Stack map) e Available Expressions (forward com interseção, alimentando CSE sem atravessar Pontos de suspensão) ficam em quadrantes opostos. A Propagação de constantes (forward, com um valor conhecido ou nenhum por lugar) alimenta o dobramento e a remoção de caminhos inalcançáveis.
 - O modo `--islands` entra como última fatia modular, depois de as Entregas 3 e 4 estarem completas e verificadas em arquivos 100% Dormant, mantendo a Entrega 2 isolada e intacta.
