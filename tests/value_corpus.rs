@@ -12,6 +12,9 @@
 //!   `serde_json` já o recusa ao ler; o `JSON.parse` aceita, e quem recusa é
 //!   o codec.
 
+mod common;
+
+use common::node::{assert_success, node};
 use dormant::Ty;
 use dormant::value::{Value, decode, format_value};
 use serde::Deserialize;
@@ -120,4 +123,13 @@ fn valores_especiais_tem_marcador_proprio() {
             value
         );
     }
+}
+
+#[test]
+fn o_lado_javascript_passa_no_mesmo_corpus() {
+    let output = node()
+        .args(["--test", "tests/js/value.test.mjs"])
+        .output()
+        .expect("não consegui rodar o node; o Node >= 22.18 está instalado?");
+    assert_success(&output);
 }

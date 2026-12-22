@@ -1,5 +1,8 @@
-//! Construtores curtos de AST para os testes escreverem a árvore esperada à mão.
+//! Construtores curtos de AST para os testes escreverem a árvore esperada à
+//! mão, e o acesso ao Node ([`node`]).
 #![allow(dead_code)]
+
+pub mod node;
 
 use dormant::ast::{BinaryOp, Expr, UnaryOp};
 
