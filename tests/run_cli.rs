@@ -79,14 +79,24 @@ fn o_indice_menos_zero_e_o_primeiro() {
 }
 
 #[test]
-fn erro_dentro_de_um_step_mantem_o_que_ele_ja_imprimiu() {
-    let out = run_body("const r = await imprimir(zero); return r;").expect_code(1);
-    assert_eq!(out.stdout, "antes\n");
-    assert!(
-        out.stderr.contains("função `dividir`: divisão por zero"),
-        "{}",
-        out.stderr
-    );
+fn erro_dentro_de_um_step_mantem_a_saida_e_nao_registra_o_step() {
+    let source = workflow("const r = await imprimir(zero); return r;");
+    let executor = Replay::new(&source.0);
+    let run = Run::new(&executor, "testar", "[0, []]");
+    // Na segunda vez o Step roda de novo, porque ele não chegou a concluir.
+    for _ in 0..2 {
+        let out = run.process(&[]).expect_code(1);
+        assert_eq!(out.stdout, "antes\n");
+        assert!(
+            out.stderr.contains("função `dividir`: divisão por zero"),
+            "{}",
+            out.stderr
+        );
+        assert_eq!(
+            fs::read_to_string(&run.state.0).unwrap(),
+            "{\"kind\":\"header\",\"workflow\":\"testar\",\"args\":[0,[]]}\n"
+        );
+    }
 }
 
 #[test]
