@@ -10,7 +10,7 @@ use crate::typed::{TypedProgram, Workflow, WorkflowStmt};
 use crate::value::Value;
 
 pub use eval::RuntimeError;
-use eval::{Evaluator, Flow, Frame, Stop};
+use eval::{Evaluator, Flow, Frame, STACK_SIZE, Stop};
 
 /// Por que uma execução não chegou ao `return` do Workflow.
 #[derive(Debug)]
@@ -18,6 +18,8 @@ pub enum RunError {
     Runtime(RuntimeError),
     /// O `stdout` do programa não aceitou a escrita.
     Output(io::Error),
+    /// O sistema não deu a pilha de que o interpretador precisa.
+    Stack(io::Error),
 }
 
 impl fmt::Display for RunError {
@@ -25,6 +27,7 @@ impl fmt::Display for RunError {
         match self {
             RunError::Runtime(err) => write!(f, "erro de execução: {err}"),
             RunError::Output(err) => write!(f, "não consegui escrever a saída: {err}"),
+            RunError::Stack(err) => write!(f, "não consegui reservar a pilha: {err}"),
         }
     }
 }
@@ -42,6 +45,22 @@ impl From<Stop> for RunError {
 
 /// Executa `workflow` até o `return`. O que os Steps imprimem vai para `out`.
 pub fn run_workflow(
+    program: &TypedProgram,
+    workflow: &Workflow,
+    args: Vec<Value>,
+    out: &mut (dyn Write + Send),
+) -> Result<Value, RunError> {
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(STACK_SIZE)
+            .spawn_scoped(scope, || execute(program, workflow, args, out))
+            .map_err(RunError::Stack)?
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    })
+}
+
+fn execute(
     program: &TypedProgram,
     workflow: &Workflow,
     args: Vec<Value>,

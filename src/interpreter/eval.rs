@@ -36,6 +36,20 @@ pub enum Stop {
     Output(io::Error),
 }
 
+/// Quantos nós da árvore podem estar em avaliação ao mesmo tempo. A recursão
+/// do programa vira recursão do interpretador, e estourar a pilha derrubaria o
+/// processo sem diagnóstico. Contar nós, e não chamadas, cobre também uma
+/// chamada feita de dentro de uma expressão muito aninhada.
+///
+/// Dá para cerca de 25 mil chamadas aninhadas de uma função recursiva simples,
+/// mais do que o Node aguenta na pilha padrão dele.
+const MAX_DEPTH: usize = 100_000;
+
+/// O tamanho da pilha em que o interpretador precisa rodar para que
+/// [`MAX_DEPTH`] seja atingido antes do fim dela. O sistema só reserva o
+/// espaço: a memória é ocupada conforme o uso.
+pub const STACK_SIZE: usize = 512 * 1024 * 1024;
+
 type Eval<T> = Result<T, Stop>;
 
 /// O que acontece depois de um comando.
@@ -79,11 +93,17 @@ pub struct Evaluator<'p, 'o> {
     program: &'p TypedProgram,
     /// Para onde vai o `console.log`.
     out: &'o mut dyn Write,
+    /// Quantos nós estão em avaliação agora.
+    depth: usize,
 }
 
 impl<'p, 'o> Evaluator<'p, 'o> {
     pub fn new(program: &'p TypedProgram, out: &'o mut dyn Write) -> Evaluator<'p, 'o> {
-        Evaluator { program, out }
+        Evaluator {
+            program,
+            out,
+            depth: 0,
+        }
     }
 
     /// Executa o corpo de um Step.
@@ -122,7 +142,24 @@ impl<'p, 'o> Evaluator<'p, 'o> {
         Ok(Flow::Next)
     }
 
+    /// Entra num nó da árvore. Quem entra sai com `self.depth -= 1`, menos em
+    /// caso de erro, que encerra a execução inteira.
+    fn enter(&mut self, frame: &Frame<'p>) -> Eval<()> {
+        self.depth += 1;
+        if self.depth > MAX_DEPTH {
+            return Err(frame.error("chamadas aninhadas demais"));
+        }
+        Ok(())
+    }
+
     pub fn stmt(&mut self, stmt: &'p Stmt, frame: &mut Frame<'p>) -> Eval<Flow> {
+        self.enter(frame)?;
+        let flow = self.stmt_at_depth(stmt, frame)?;
+        self.depth -= 1;
+        Ok(flow)
+    }
+
+    fn stmt_at_depth(&mut self, stmt: &'p Stmt, frame: &mut Frame<'p>) -> Eval<Flow> {
         match stmt {
             Stmt::Assign { var, value } => {
                 let value = self.value(value, frame)?;
@@ -176,6 +213,13 @@ impl<'p, 'o> Evaluator<'p, 'o> {
     /// numa variável, para que `xs[i]` num laço não copie a lista `xs` a cada
     /// volta.
     fn expr<'f>(&mut self, expr: &'p Expr, frame: &'f Frame<'p>) -> Eval<Cow<'f, Value>> {
+        self.enter(frame)?;
+        let value = self.expr_at_depth(expr, frame)?;
+        self.depth -= 1;
+        Ok(value)
+    }
+
+    fn expr_at_depth<'f>(&mut self, expr: &'p Expr, frame: &'f Frame<'p>) -> Eval<Cow<'f, Value>> {
         let value = match &expr.kind {
             ExprKind::Int(n) => Value::Num(*n as f64),
             ExprKind::Float(n) => Value::Num(*n),
@@ -227,6 +271,15 @@ impl<'p, 'o> Evaluator<'p, 'o> {
 
 /// O `Err` é a mensagem do erro de execução.
 fn binary(op: BinaryOp, lhs: &Value, rhs: &Value) -> Result<Value, &'static str> {
+    let by_zero = |message| match num(rhs) {
+        0.0 => Err(message),
+        _ => Ok(()),
+    };
+    match op {
+        BinaryOp::Rem => by_zero("resto por zero")?,
+        BinaryOp::Idiv => by_zero("divisão por zero")?,
+        _ => {}
+    }
     Ok(match op {
         BinaryOp::Add => Value::Num(num(lhs) + num(rhs)),
         BinaryOp::Concat => Value::Str(format_value(lhs) + &format_value(rhs)),
@@ -244,14 +297,26 @@ fn binary(op: BinaryOp, lhs: &Value, rhs: &Value) -> Result<Value, &'static str>
     })
 }
 
-/// `target[index]`, emprestado se a lista também é.
+/// `target[index]`, emprestado se a lista também é. O `Err` é a mensagem do
+/// erro de execução.
 fn element(target: Cow<'_, Value>, index: f64) -> Result<Cow<'_, Value>, String> {
-    let position = index as usize;
-    match target {
-        Cow::Borrowed(Value::List(items)) => Ok(Cow::Borrowed(&items[position])),
-        Cow::Owned(Value::List(mut items)) => Ok(Cow::Owned(items.swap_remove(position))),
-        _ => ill_typed(),
+    let Value::List(items) = &*target else {
+        ill_typed()
+    };
+    // Um `int` pode ser `NaN` ou infinito, e nenhum dos dois está no intervalo.
+    if !(0.0..items.len() as f64).contains(&index) {
+        return Err(format!(
+            "índice {} fora dos limites de uma lista de tamanho {}",
+            format_value(&Value::Num(index)),
+            items.len()
+        ));
     }
+    let position = index as usize;
+    Ok(match target {
+        Cow::Borrowed(Value::List(items)) => Cow::Borrowed(&items[position]),
+        Cow::Owned(Value::List(mut items)) => Cow::Owned(items.swap_remove(position)),
+        _ => ill_typed(),
+    })
 }
 
 fn num(value: &Value) -> f64 {
