@@ -2,7 +2,7 @@
 
 use crate::ast;
 use crate::checker::scopes::Scope;
-use crate::checker::signatures::{self, Function, Functions};
+use crate::checker::signatures::{self, Function, Functions, Role};
 use crate::checker::{Checked, Checker, Reported, SemanticError, all};
 use crate::ty::Ty;
 use crate::typed::Stmt;
@@ -11,22 +11,21 @@ impl<'a> Checker<'a> {
     /// Abre o escopo da função e declara os parâmetros, que ficam com os
     /// primeiros `VarId`s.
     pub fn new(
-        function: &'a ast::Function,
-        declared: &'a Function,
+        function: &'a Function<'a>,
         functions: &'a Functions<'a>,
         errors: &'a mut Vec<SemanticError>,
     ) -> Self {
         let mut checker = Checker {
-            function: &function.name,
-            declared,
+            function,
             functions,
             vars: Vec::new(),
-            scopes: vec![Scope::of_block(&function.body)],
+            scopes: vec![Scope::of_block(function.body.unwrap_or_default())],
+            suspensions: 0,
             errors,
         };
-        for (param, ty) in function.params.iter().zip(&declared.params) {
+        for (name, ty) in &function.params {
             // Se falhar, o erro já está anotado.
-            let _ = checker.declare(&param.name, ty.clone(), false);
+            let _ = checker.declare(name, ty.clone(), false);
         }
         checker
     }
@@ -34,7 +33,7 @@ impl<'a> Checker<'a> {
     /// Anota um erro nesta função.
     pub fn error(&mut self, symbol: &str, message: impl Into<String>) -> Reported {
         self.errors.push(SemanticError {
-            function: self.function.to_string(),
+            function: self.function.name.to_string(),
             symbol: symbol.to_string(),
             message: message.into(),
         });
@@ -42,14 +41,19 @@ impl<'a> Checker<'a> {
     }
 
     /// O corpo inteiro de uma função, no escopo que [`Checker::new`] abriu.
-    pub fn function_body(&mut self, body: &'a [ast::Stmt]) -> Checked<Vec<Stmt>> {
-        let checked = self.stmts(body);
+    /// `stmts` é quem verifica os comandos do nível superior.
+    pub fn function_body<S>(
+        &mut self,
+        body: &'a [ast::Stmt],
+        stmts: impl FnOnce(&mut Self, &'a [ast::Stmt]) -> Checked<Vec<S>>,
+    ) -> Checked<Vec<S>> {
+        let checked = stmts(self, body);
         self.require_return(body)?;
         checked
     }
 
     /// Verifica todos os comandos, mesmo depois de um erro, para relatar todos.
-    fn stmts(&mut self, stmts: &'a [ast::Stmt]) -> Checked<Vec<Stmt>> {
+    pub fn stmts(&mut self, stmts: &'a [ast::Stmt]) -> Checked<Vec<Stmt>> {
         all(stmts.iter().map(|stmt| self.stmt(stmt)))
     }
 
@@ -60,7 +64,8 @@ impl<'a> Checker<'a> {
         checked
     }
 
-    fn stmt(&mut self, stmt: &'a ast::Stmt) -> Checked<Stmt> {
+    /// Um comando que não suspende.
+    pub fn stmt(&mut self, stmt: &'a ast::Stmt) -> Checked<Stmt> {
         match stmt {
             ast::Stmt::VarDecl {
                 kind,
@@ -70,7 +75,7 @@ impl<'a> Checker<'a> {
             } => {
                 let is_const = *kind == ast::DeclKind::Const;
                 let Some(annotation) = ty else {
-                    let value = self.infer(&value.expr, name);
+                    let value = self.plain(value).and_then(|value| self.infer(value, name));
                     let ty = value.as_ref().ok().map(|value| value.ty.clone());
                     let var = self.declare(name, ty, is_const);
                     return Ok(Stmt::Assign {
@@ -80,7 +85,9 @@ impl<'a> Checker<'a> {
                 };
                 let ty = self.resolve_type(annotation);
                 let value = match &ty {
-                    Ok(ty) => self.expect(&value.expr, ty, name),
+                    Ok(ty) => self
+                        .plain(value)
+                        .and_then(|value| self.expect(value, ty, name)),
                     Err(reported) => Err(*reported),
                 };
                 let var = self.declare(name, ty.ok(), is_const);
@@ -92,7 +99,8 @@ impl<'a> Checker<'a> {
             ast::Stmt::Assign { name, value } => {
                 let var = self.assignable(name)?;
                 let ty = self.vars[var.0].ty.clone();
-                let value = self.expect(&value.expr, &ty, name)?;
+                let value = self.plain(value)?;
+                let value = self.expect(value, &ty, name)?;
                 Ok(Stmt::Assign { var, value })
             }
             ast::Stmt::If(if_stmt) => self.if_stmt(if_stmt),
@@ -105,8 +113,28 @@ impl<'a> Checker<'a> {
                 })
             }
             ast::Stmt::Return(value) => self.return_stmt(value.as_ref()),
-            ast::Stmt::ExprStmt(value) => Ok(Stmt::Expr(self.infer(&value.expr, "[]")?)),
+            ast::Stmt::ExprStmt(value) => {
+                let value = self.plain(value)?;
+                Ok(Stmt::Expr(self.infer(value, "[]")?))
+            }
         }
+    }
+
+    /// O valor de um comando que não pode suspender: recusa o `await`.
+    fn plain<'v>(&mut self, value: &'v ast::Value) -> Checked<&'v ast::Expr> {
+        if !value.awaited {
+            return Ok(&value.expr);
+        }
+        Err(self.error(
+            "await",
+            match self.function.role {
+                Role::Workflow => {
+                    "só pode aparecer no nível superior do corpo do Workflow, nunca dentro de \
+                     `if` ou `while`"
+                }
+                Role::Step | Role::Helper(_) => "só pode aparecer no corpo de um Workflow",
+            },
+        ))
     }
 
     fn if_stmt(&mut self, if_stmt: &'a ast::If) -> Checked<Stmt> {
@@ -125,8 +153,8 @@ impl<'a> Checker<'a> {
     }
 
     fn return_stmt(&mut self, value: Option<&'a ast::Expr>) -> Checked<Stmt> {
-        let declared = self.declared;
-        match (value, &declared.return_type) {
+        let function = self.function;
+        match (value, &function.return_type) {
             (Some(value), Some(ty)) => Ok(Stmt::Return(Some(self.expect(value, ty, "return")?))),
             (Some(value), None) => {
                 self.infer(value, "return")?;
@@ -142,7 +170,7 @@ impl<'a> Checker<'a> {
     }
 
     fn require_return(&mut self, body: &[ast::Stmt]) -> Checked<()> {
-        match &self.declared.return_type {
+        match &self.function.return_type {
             Some(Ty::Void) | None => Ok(()),
             Some(_) if always_leaves(body) => Ok(()),
             Some(ty) => {

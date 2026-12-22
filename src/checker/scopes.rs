@@ -73,7 +73,7 @@ impl<'a> Checker<'a> {
                 Err(self.error(name, "variável `const` não pode ser reatribuída"))
             }
             Some(local) => local.var.ok_or(Reported),
-            None if self.functions.contains_key(name) => {
+            None if self.functions.get(name).is_some() => {
                 Err(self.error(name, "é uma função e não pode ser reatribuída"))
             }
             None => Err(self.error(name, "variável não declarada")),

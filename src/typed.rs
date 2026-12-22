@@ -66,6 +66,22 @@ pub struct Workflow {
     pub body: Vec<WorkflowStmt>,
 }
 
+impl Workflow {
+    /// O Effect set conservador: os Steps chamados em qualquer ponto do corpo,
+    /// sem repetição, na ordem da primeira ocorrência.
+    pub fn effect_set(&self) -> Vec<&str> {
+        let mut steps = Vec::new();
+        for stmt in &self.body {
+            if let WorkflowStmt::StepCall { step, .. } = stmt
+                && !steps.contains(&step.as_str())
+            {
+                steps.push(step);
+            }
+        }
+        steps
+    }
+}
+
 /// Uma função com `"use step"`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Step {
@@ -88,9 +104,24 @@ pub enum StepBody {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Helper {
     pub signature: Signature,
+    pub purity: Purity,
     /// Segue a convenção de [`Workflow::vars`].
     pub vars: Vec<Var>,
     pub body: Vec<Stmt>,
+}
+
+/// O que chamar uma função auxiliar pode causar além de devolver um valor. A
+/// ordem das variantes é a de gravidade: a classe de uma auxiliar é a maior
+/// entre as de tudo o que ela executa.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Purity {
+    /// Só devolve um valor. Se ninguém o usa, a chamada pode ser removida.
+    Pure,
+    /// Pode falhar ou não terminar (`while`, recursão, `idiv`, `%`,
+    /// indexação). Não tem efeito externo, mas removê-la mudaria o programa.
+    MayTrap,
+    /// Chega a um `console.log`. Um Workflow não pode chamá-la.
+    Impure,
 }
 
 /// O identificador de uma variável, único dentro da função. É o índice dela em

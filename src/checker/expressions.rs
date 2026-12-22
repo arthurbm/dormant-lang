@@ -12,9 +12,12 @@ use std::fmt;
 
 use crate::ast;
 use crate::checker::names::{self, Prelude};
+use crate::checker::signatures::Role;
 use crate::checker::{Checked, Checker, Reported, all, escapes};
 use crate::ty::Ty;
-use crate::typed::{BinaryOp, Expr, ExprKind, LogicalOp, UnaryOp};
+use crate::typed::{BinaryOp, Expr, ExprKind, LogicalOp, Purity, UnaryOp};
+
+pub const WORKFLOW_CALL: &str = "Workflow não pode ser chamado por outra função";
 
 /// Uma expressão verificada, com os literais de lista ainda por tipar.
 pub enum Draft {
@@ -191,14 +194,14 @@ impl<'a> Checker<'a> {
             }
             None => {}
         }
-        Err(if self.functions.contains_key(name) {
+        Err(if self.functions.get(name).is_some() {
             self.error(name, "é uma função, e funções não são valores")
         } else {
             self.undeclared(name, "nome não declarado")
         })
     }
 
-    fn undeclared(&mut self, name: &str, message: &str) -> Reported {
+    pub fn undeclared(&mut self, name: &str, message: &str) -> Reported {
         if names::is_js_reserved(name) {
             self.error(
                 name,
@@ -350,8 +353,9 @@ impl<'a> Checker<'a> {
                 let (op, lhs, rhs) = (BinaryOp::Idiv, Box::new(lhs), Box::new(rhs));
                 return Ok((ExprKind::Binary { op, lhs, rhs }, Ty::Int));
             }
-            Some(Prelude::Constant(_) | Prelude::Console | Prelude::Sleep) => {
-                return Err(self.error(name, "não é uma função que possa ser chamada aqui"));
+            Some(Prelude::Sleep) => return Err(self.call_without_await(name)),
+            Some(Prelude::Constant(_) | Prelude::Console) => {
+                return Err(self.error(name, "não é uma função"));
             }
             None => {}
         }
@@ -359,14 +363,48 @@ impl<'a> Checker<'a> {
         let Some(function) = functions.get(name) else {
             return Err(self.undeclared(name, "função não declarada"));
         };
-        let args = self.args(name, &function.params, args)?;
+        match function.role {
+            Role::Helper(Purity::Impure) if self.function.role == Role::Workflow => {
+                return Err(self.error(
+                    name,
+                    "Workflow não pode chamar uma função que chega a `console.log`; chame-a de \
+                     um Step",
+                ));
+            }
+            Role::Helper(_) => {}
+            Role::Step => return Err(self.call_without_await(name)),
+            Role::Workflow => return Err(self.error(name, WORKFLOW_CALL)),
+        }
+        let params: Vec<_> = function.params.iter().map(|(_, ty)| ty.clone()).collect();
+        let args = self.args(name, &params, args)?;
         let ty = function.return_type.clone().ok_or(Reported)?;
         let helper = name.to_string();
         Ok((ExprKind::Call { helper, args }, ty))
     }
 
+    /// Um Step ou `sleep` chamado como se fosse uma função comum.
+    fn call_without_await(&mut self, name: &str) -> Reported {
+        self.error(
+            name,
+            match self.function.role {
+                Role::Workflow => {
+                    "falta o `await`: um Step ou `sleep` só pode ser chamado com `await`, no \
+                     nível superior do Workflow"
+                }
+                Role::Step => "Step não pode chamar outro Step nem `sleep`",
+                Role::Helper(_) => "função sem diretiva não pode chamar um Step nem `sleep`",
+            },
+        )
+    }
+
     /// `console.log` aceita qualquer quantidade de valores de qualquer tipo.
     fn log(&mut self, args: &[ast::Expr]) -> Checked<(ExprKind, Ty)> {
+        if self.function.role == Role::Workflow {
+            return Err(self.error(
+                "console.log",
+                "Workflow não pode ter efeitos colaterais; imprima num Step",
+            ));
+        }
         let args = all(args.iter().map(|arg| self.infer(arg, "console.log")))?;
         Ok((ExprKind::Log(args), Ty::Void))
     }
