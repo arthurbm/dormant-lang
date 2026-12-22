@@ -11,6 +11,7 @@ pub mod run;
 
 use std::process::ExitCode;
 
+use dormant::TypedProgram;
 use dormant::ast::Program;
 
 /// Uma linha por subcomando. A primeira é literal: os testes da Entrega 2
@@ -44,6 +45,16 @@ pub fn load_program(path: &str) -> Result<Program, ExitCode> {
     })?;
     dormant::parse_program(&source).map_err(|err| {
         eprintln!("{path}:{err}");
+        ExitCode::from(PROGRAM_ERROR)
+    })
+}
+
+/// Como [`load_program`], e também verifica o programa.
+pub fn load_checked_program(path: &str) -> Result<TypedProgram, ExitCode> {
+    dormant::check_program(&load_program(path)?).map_err(|errors| {
+        for error in &errors {
+            eprintln!("{path}: {error}");
+        }
         ExitCode::from(PROGRAM_ERROR)
     })
 }

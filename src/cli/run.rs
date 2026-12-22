@@ -18,18 +18,9 @@ pub fn run(args: &[String]) -> ExitCode {
         Err(message) => return refuse(&message),
     };
     let path = options.path;
-    let program = match super::load_program(path) {
+    let program = match super::load_checked_program(path) {
         Ok(program) => program,
         Err(code) => return code,
-    };
-    let program = match dormant::check_program(&program) {
-        Ok(program) => program,
-        Err(errors) => {
-            for error in &errors {
-                eprintln!("{path}: {error}");
-            }
-            return ExitCode::from(super::PROGRAM_ERROR);
-        }
     };
     let Some(workflow) = program.workflow(options.function) else {
         return refuse(&format!(
