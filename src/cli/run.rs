@@ -4,7 +4,7 @@
 use std::process::ExitCode;
 
 use dormant::Ty;
-use dormant::interpreter::run_workflow;
+use dormant::interpreter::{RunOptions, run_workflow};
 use dormant::value::{Value, decode};
 
 pub fn run(args: &[String]) -> ExitCode {
@@ -20,7 +20,12 @@ pub fn run(args: &[String]) -> ExitCode {
         .zip(&workflow.signature.params)
         .map(|(json, param): (_, _)| decode(json, &param.ty as &Ty).unwrap())
         .collect();
-    match run_workflow(&program, workflow, values, &mut std::io::stdout()) {
+    let options = RunOptions {
+        time_scale: args[args.len() - 1].parse().unwrap(),
+    };
+    let log = std::path::Path::new(&args[6]);
+    let mut stdout = std::io::stdout();
+    match run_workflow(&program, workflow, values, log, options, &mut stdout) {
         Ok(result) => {
             println!("{}", serde_json::to_string(&result).unwrap());
             ExitCode::SUCCESS

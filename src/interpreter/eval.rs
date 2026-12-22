@@ -41,13 +41,14 @@ pub enum Stop {
 /// processo sem diagnóstico. Contar nós, e não chamadas, cobre também uma
 /// chamada feita de dentro de uma expressão muito aninhada.
 ///
-/// Dá para cerca de 25 mil chamadas aninhadas de uma função recursiva simples,
-/// mais do que o Node aguenta na pilha padrão dele.
-const MAX_DEPTH: usize = 100_000;
+/// Dá para mais de 15 mil chamadas aninhadas de uma função recursiva simples,
+/// um pouco mais do que o Node aguenta na pilha padrão dele.
+const MAX_DEPTH: usize = 50_000;
 
 /// O tamanho da pilha em que o interpretador precisa rodar para que
-/// [`MAX_DEPTH`] seja atingido antes do fim dela. O sistema só reserva o
-/// espaço: a memória é ocupada conforme o uso.
+/// [`MAX_DEPTH`] seja atingido antes do fim dela, com folga: no build de debug
+/// cada nó ocupa até 5 KB. O sistema só reserva o espaço, e a memória é
+/// ocupada conforme o uso.
 pub const STACK_SIZE: usize = 512 * 1024 * 1024;
 
 type Eval<T> = Result<T, Stop>;
