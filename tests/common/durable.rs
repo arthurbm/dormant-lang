@@ -6,14 +6,20 @@
 //! no log, e outro executor pode guardá-lo num Checkpoint.
 
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
 use super::oracle::TIME_SCALE;
 
 /// O código de saída de uma queda simulada.
 pub const CRASHED: i32 = 3;
+
+/// O tempo máximo de um processo de teste. Nenhum deles chega perto disso.
+const DEADLINE: Duration = Duration::from_secs(30);
 
 /// Uma forma de executar Workflows que sobrevivem ao fim do processo.
 pub trait Executor {
@@ -59,14 +65,36 @@ pub struct Finished {
 }
 
 impl Finished {
+    /// Roda o comando até o fim. Se ele passa de [`DEADLINE`], é morto e o
+    /// teste falha: um `sleep` esperado por engano poderia levar dias.
+    #[track_caller]
     pub fn of(command: &mut Command) -> Finished {
-        let output = command
-            .output()
+        let mut child = command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
             .unwrap_or_else(|err| panic!("não consegui rodar {command:?}: {err}"));
+        // As saídas são lidas em paralelo, para que um processo que imprime
+        // muito não trave com o pipe cheio.
+        let stdout = read_in_background(child.stdout.take().unwrap());
+        let stderr = read_in_background(child.stderr.take().unwrap());
+        let start = Instant::now();
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if start.elapsed() > DEADLINE {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                panic!("passou de {DEADLINE:?}: {command:?}");
+            }
+            thread::sleep(Duration::from_millis(1));
+        };
         Finished {
-            code: output.status.code(),
-            stdout: String::from_utf8(output.stdout).expect("stdout em UTF-8"),
-            stderr: String::from_utf8(output.stderr).expect("stderr em UTF-8"),
+            code: status.code(),
+            stdout: stdout.join().unwrap(),
+            stderr: stderr.join().unwrap(),
         }
     }
 
@@ -76,6 +104,14 @@ impl Finished {
         assert_eq!(self.code, Some(code), "{self:#?}");
         self
     }
+}
+
+fn read_in_background(mut pipe: impl Read + Send + 'static) -> JoinHandle<String> {
+    thread::spawn(move || {
+        let mut text = String::new();
+        pipe.read_to_string(&mut text).expect("saída em UTF-8");
+        text
+    })
 }
 
 /// Uma execução durável: o Workflow, os argumentos e o arquivo de estado. Cada
@@ -111,6 +147,44 @@ impl<'a> Run<'a> {
             .command(self.function, self.args, &self.state.0);
         command.args(flags);
         command
+    }
+}
+
+/// Derruba a execução logo depois do `n`-ésimo Ponto de suspensão e a retoma
+/// noutro processo, até o fim. Devolve o `stdout` dos dois, em sequência.
+#[track_caller]
+pub fn crash_after_and_resume(
+    executor: &dyn Executor,
+    function: &str,
+    args: &str,
+    n: usize,
+) -> String {
+    let run = Run::new(executor, function, args);
+    let crashed = run
+        .process(&["--crash-after", &n.to_string()])
+        .expect_code(CRASHED);
+    let resumed = run.process(&[]).expect_code(0);
+    crashed.stdout + &resumed.stdout
+}
+
+/// Derruba a execução em todos os Pontos de suspensão, um por processo.
+/// Devolve o que cada processo imprimiu; só o último chega ao fim.
+#[track_caller]
+pub fn crash_at_every_point(executor: &dyn Executor, function: &str, args: &str) -> Vec<String> {
+    let run = Run::new(executor, function, args);
+    let mut outputs = Vec::new();
+    loop {
+        // Cada processo conta os pontos novos a partir de 1.
+        let finished = run.process(&["--crash-after", "1"]);
+        let done = finished.code != Some(CRASHED);
+        if done {
+            finished.clone().expect_code(0);
+        }
+        outputs.push(finished.stdout);
+        if done {
+            return outputs;
+        }
+        assert!(outputs.len() < 100, "a execução não avança: {outputs:?}");
     }
 }
 

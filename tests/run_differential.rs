@@ -4,7 +4,9 @@
 
 mod common;
 
-use common::durable::{Replay, Run, TempPath};
+use common::durable::{
+    CRASHED, Replay, Run, TempPath, crash_after_and_resume, crash_at_every_point,
+};
 use common::oracle::run_oracle;
 
 const INVOICE: &str = "tests/fixtures/valid/invoice.ts";
@@ -154,4 +156,49 @@ fn controle_de_fluxo_escopos_e_chamadas() {
         "fluxo",
         "[[[1, 2], [3, 4], [500, 6]]]",
     );
+}
+
+/// Quantos Pontos de suspensão `cobrar(42)` atinge na fatura.
+const INVOICE_POINTS: usize = 7;
+
+#[test]
+fn queda_e_retomada_em_cada_ponto_da_fatura_imprimem_o_mesmo_que_o_oraculo() {
+    let expected = run_oracle(INVOICE, "cobrar", "[42]").stdout;
+    let executor = Replay::new(INVOICE);
+    for n in 1..=INVOICE_POINTS {
+        let stdout = crash_after_and_resume(&executor, "cobrar", "[42]", n);
+        assert_eq!(stdout, expected, "queda depois do ponto {n}");
+    }
+}
+
+#[test]
+fn queda_em_todos_os_pontos_da_mesma_execucao_imprime_o_mesmo_que_o_oraculo() {
+    let cases = [
+        (INVOICE, "[42]", INVOICE_POINTS),
+        (
+            "tests/fixtures/semantic/evolution/total-after-sleep/before.ts",
+            "[42]",
+            3,
+        ),
+    ];
+    for (path, args, points) in cases {
+        let outputs = crash_at_every_point(&Replay::new(path), "cobrar", args);
+        assert_eq!(outputs.len(), points + 1, "{path}");
+        let expected = run_oracle(path, "cobrar", args).stdout;
+        assert_eq!(outputs.concat(), expected, "{path}");
+    }
+}
+
+#[test]
+fn queda_antes_de_registrar_o_step_repete_o_efeito() {
+    // O lembrete é o 5º ponto: ele roda, a queda vem antes do registro, e a
+    // retomada não tem como saber que ele já rodou (*at-least-once*).
+    let executor = Replay::new(INVOICE);
+    let run = Run::new(&executor, "cobrar", "[42]");
+    let crashed = run.process(&["--crash-before", "5"]).expect_code(CRASHED);
+    let resumed = run.process(&[]).expect_code(0);
+
+    let oracle = run_oracle(INVOICE, "cobrar", "[42]");
+    assert_eq!(crashed.stdout, oracle.console());
+    assert_eq!(resumed.stdout, oracle.stdout);
 }

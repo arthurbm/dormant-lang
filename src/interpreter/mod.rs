@@ -14,13 +14,35 @@ use crate::value::Value;
 
 pub use eval::RuntimeError;
 use eval::{Evaluator, Flow, Frame, STACK_SIZE, Stop};
-use log::Log;
+pub use log::ReplayDivergenceError;
+use log::{Log, OpenError};
+
+/// Uma queda simulada. `n` conta de 1 os Pontos de suspensão novos deste
+/// processo; os que vêm do log não entram na conta.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Crash {
+    /// Depois do efeito do `n`-ésimo ponto e antes de gravá-lo. Num `sleep`,
+    /// que não tem efeito, antes de gravar o instante de acordar.
+    Before(u64),
+    /// Logo depois de gravar o `n`-ésimo ponto. Num `sleep`, antes da espera.
+    After(u64),
+}
+
+impl fmt::Display for Crash {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Crash::Before(n) => write!(f, "antes de gravar o ponto de suspensão {n}"),
+            Crash::After(n) => write!(f, "depois de gravar o ponto de suspensão {n}"),
+        }
+    }
+}
 
 /// Como executar, fora o programa.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RunOptions {
     /// Divide a duração de todo `sleep`. Finito e maior que zero.
     pub time_scale: f64,
+    pub crash: Option<Crash>,
 }
 
 /// Por que uma execução não chegou ao `return` do Workflow.
@@ -33,6 +55,10 @@ pub enum RunError {
     Stack(io::Error),
     /// O log não abriu.
     OpenLog(io::Error),
+    /// O log é de outra execução ou de outra versão do código.
+    Divergence(ReplayDivergenceError),
+    /// A queda pedida em [`RunOptions::crash`].
+    SimulatedCrash(Crash),
     /// O log não aceitou um evento novo.
     WriteLog(io::Error),
 }
@@ -44,6 +70,8 @@ impl fmt::Display for RunError {
             RunError::Output(err) => write!(f, "não consegui escrever a saída: {err}"),
             RunError::Stack(err) => write!(f, "não consegui reservar a pilha: {err}"),
             RunError::OpenLog(err) => write!(f, "não consegui abrir o log: {err}"),
+            RunError::Divergence(err) => err.fmt(f),
+            RunError::SimulatedCrash(crash) => write!(f, "queda simulada {crash}"),
             RunError::WriteLog(err) => write!(f, "não consegui gravar no log: {err}"),
         }
     }
@@ -60,8 +88,27 @@ impl From<Stop> for RunError {
     }
 }
 
+impl From<OpenError> for RunError {
+    fn from(err: OpenError) -> RunError {
+        match err {
+            OpenError::Io(err) => RunError::OpenLog(err),
+            OpenError::Divergence(err) => RunError::Divergence(err),
+        }
+    }
+}
+
+impl From<ReplayDivergenceError> for RunError {
+    fn from(err: ReplayDivergenceError) -> RunError {
+        RunError::Divergence(err)
+    }
+}
+
 /// Executa `workflow` até o `return`, registrando cada Ponto de suspensão no
 /// log em `log`. O que os Steps imprimem vai para `out`.
+///
+/// Se o log já existe, a execução é retomada: o corpo do Workflow roda de novo
+/// desde o início, mas os Steps registrados devolvem o resultado do log e os
+/// `sleep`s só esperam o que falta.
 ///
 /// `args` precisa ter os tipos dos parâmetros do Workflow.
 pub fn run_workflow(
@@ -72,15 +119,18 @@ pub fn run_workflow(
     options: RunOptions,
     out: &mut (dyn Write + Send),
 ) -> Result<Value, RunError> {
-    let log = Log::open(log, &workflow.signature, &args).map_err(RunError::OpenLog)?;
+    let log = Log::open(log, &workflow.signature, &args)?;
     let run = move || {
         let mut execution = Execution {
             program,
             evaluator: Evaluator::new(program, out),
             log,
             options,
+            reached: 0,
         };
-        execution.run(workflow, args)
+        let result = execution.run(workflow, args)?;
+        execution.log.finish()?;
+        Ok(result)
     };
     std::thread::scope(|scope| {
         std::thread::Builder::new()
@@ -98,6 +148,8 @@ struct Execution<'p, 'o> {
     evaluator: Evaluator<'p, 'o>,
     log: Log,
     options: RunOptions,
+    /// Quantos Pontos de suspensão novos este processo já atingiu.
+    reached: u64,
 }
 
 impl<'p> Execution<'p, '_> {
@@ -145,22 +197,43 @@ impl<'p> Execution<'p, '_> {
             .program
             .step(name)
             .expect("o verificador resolve toda chamada");
+        if let Some(result) = self.log.replay_step(id, &step.signature, &args)? {
+            return Ok(result);
+        }
+        self.reached += 1;
         let result = self.evaluator.step(step, args.clone())?;
+        self.crash_if(Crash::Before(self.reached))?;
         self.log
             .record_step(id, &step.signature, args, result.clone())
             .map_err(RunError::WriteLog)?;
+        self.crash_if(Crash::After(self.reached))?;
         Ok(result)
     }
 
     fn sleep(&mut self, id: SuspensionId, duration: Value) -> Result<(), RunError> {
+        if let Some(wake_at) = self.log.replay_sleep(id, &duration)? {
+            clock::sleep_until(wake_at);
+            return Ok(());
+        }
         let Value::Num(duration_ms) = duration else {
             unreachable!("o verificador garante que a duração é `int`")
         };
+        self.reached += 1;
+        self.crash_if(Crash::Before(self.reached))?;
         let wake_at = clock::now_ms() + duration_ms / self.options.time_scale;
         self.log
             .record_sleep(id, duration, wake_at)
             .map_err(RunError::WriteLog)?;
+        self.crash_if(Crash::After(self.reached))?;
         clock::sleep_until(wake_at);
+        Ok(())
+    }
+
+    /// Interrompe a execução se `here` é o lugar da queda pedida.
+    fn crash_if(&self, here: Crash) -> Result<(), RunError> {
+        if self.options.crash == Some(here) {
+            return Err(RunError::SimulatedCrash(here));
+        }
         Ok(())
     }
 }
