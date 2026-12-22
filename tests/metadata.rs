@@ -7,7 +7,7 @@ use std::fs;
 use std::path::Path;
 
 use dormant::codegen::{Metadata, WorkflowMetadata, metadata};
-use dormant::tac;
+use dormant::tac::{self, Local, Operand, TempId, Terminator};
 use semantic_support::accepts;
 
 fn metadata_of(source: &str) -> Metadata {
@@ -120,6 +120,41 @@ fn o_stack_map_so_lista_variaveis_do_fonte_mesmo_com_temporarios_em_volta() {
             (2, "sleep", "a: int, b: int, ok: boolean, r: int"),
         ],
     );
+}
+
+/// O cálculo do Stack map para com um pânico se encontrar um temporário vivo,
+/// então basta percorrer os programas.
+#[test]
+fn nenhum_temporario_atravessa_um_ponto_de_suspensao_nos_programas_de_exemplo() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/semantic/valid");
+    let mut points = 0;
+    for entry in fs::read_dir(dir).unwrap() {
+        let source = fs::read_to_string(entry.unwrap().path()).unwrap();
+        let workflows = metadata_of(&source).workflows;
+        points += workflows
+            .values()
+            .map(|w| w.stack_maps.len())
+            .sum::<usize>();
+    }
+    assert!(points > 0);
+}
+
+#[test]
+#[should_panic(expected = "atravessa um Ponto de suspensão")]
+fn um_temporario_vivo_num_ponto_de_suspensao_e_defeito_do_compilador() {
+    let program = accepts(
+        r#"async function w(n: int): Promise<int> {
+             "use workflow";
+             await sleep(n * 2);
+             return n;
+           }"#,
+    );
+    let mut tac = tac::lower(&program);
+    // Um passe de otimização errado: lê depois do `sleep` o temporário que
+    // guardou a duração.
+    let temp = Operand::Local(Local::Temp(TempId(0)));
+    tac.workflows[0].cfg.blocks[1].terminator = Terminator::Return(Some(temp));
+    metadata(&program, &tac);
 }
 
 #[test]
