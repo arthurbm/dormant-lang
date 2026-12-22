@@ -14,6 +14,10 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+      # A menor versão suportada: a primeira 22.x que roda TypeScript sem flag.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.18.0
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test

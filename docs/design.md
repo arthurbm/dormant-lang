@@ -468,6 +468,25 @@ A classe depende também das funções chamadas, que podem chamar a primeira de 
 
 **Erros.** A AST não guarda posições, então um erro semântico é localizado pela função e pelo símbolo (``função `principal`: `console.log`: …``). O verificador relata todos os erros, na ordem do fonte. Uma declaração com erro deixa a variável marcada, e os usos dela não geram outros erros em cascata.
 
+### 7.3 Valores, codec e oráculo
+
+Um mesmo valor passa por três lugares: o interpretador em Rust, o Runtime em JavaScript e os arquivos em disco (o log do Replay e o Checkpoint). Se um deles escrever um número de outro jeito, o Replay acusa divergência onde não há, ou os testes diferenciais reprovam um programa correto. Por isso a representação de valores é um contrato único, com um lado em Rust (`src/value.rs`) e outro em JavaScript (`runtime/value.js`):
+
+```mermaid
+flowchart LR
+    CORPUS["corpus de vetores<br/>(tests/fixtures/values)"] -.->|"confere"| RS["src/value.rs"]
+    CORPUS -.->|"confere"| JS["runtime/value.js"]
+    RS --> INT["Interpretador<br/>(log do Replay)"]
+    JS --> RT["Runtime<br/>(Checkpoint)"]
+    JS --> PRE["runtime/prelude.js<br/>(oráculo)"]
+```
+
+- **Números.** `int` e `float` são o mesmo `f64` em execução, como o `number` do JavaScript; quem os distingue é o tipo declarado. O texto de um número é sempre o que `String(n)` dá em JavaScript (`1e21` é escrito `1e+21`).
+- **Codec JSON.** O JSON não representa `NaN`, `Infinity`, `-Infinity`, `-0` nem a ausência de valor de `void`. O codec os grava como um objeto marcado, `{ "$dormant": "NaN" }`, `{ "$dormant": "void" }` e assim por diante. A marca não se confunde com dados do programa, porque a linguagem não tem objetos. A leitura recebe o tipo declarado e recusa o que não for dele, apontando o elemento (`em [1]: esperava int, veio um número fracionário`).
+- **Duas igualdades.** O `===` da linguagem segue a norma IEEE 754, como em JavaScript: `NaN !== NaN` e `0.0 === -0.0`. A conferência do Replay e a propagação de constantes precisam de outra pergunta, "é o mesmo valor?", e comparam os bits: `NaN` é igual a si mesmo e `0.0` é diferente de `-0.0`.
+- **`formatValue`.** `console.log(a, b)` imprime os argumentos separados por espaço. Uma string sai sem aspas; dentro de uma lista, ganha aspas e escapes (`["a", "b"]`). O formato é próprio, porque o do `console.log` nativo muda entre motores.
+- **Oráculo.** Um **oráculo** é quem diz a resposta certa num teste. Aqui é o próprio Node: ele apaga as anotações de tipo do arquivo `.ts` (*type stripping*, sem flag a partir do Node 22.18) e executa o programa com `runtime/prelude.js`, que instala `sleep`, `idiv`, as unidades de tempo e o `console.log` do Dormant. A variável de ambiente `DORMANT_TIME_SCALE` divide a duração dos `sleep`s, e cinco dias de espera cabem num teste. A última linha impressa é o retorno, no codec JSON, para que as três execuções da Seção 9 possam ser comparadas byte a byte.
+
 ## 8. Escopo da primeira versão
 
 **Fora da primeira versão:**
@@ -491,7 +510,7 @@ A classe depende também das funções chamadas, que podem chamar a primeira de 
 ## 9. Estratégia de testes
 
 - **Testes do parser e do verificador de tipos** (`cargo test`): programas válidos, com a AST esperada, e inválidos, com as mensagens de erro esperadas. Os programas do verificador ficam em `tests/fixtures/semantic/`, e os aceitos também passam pelo `tsc`.
-- **Testes diferenciais:** o mesmo programa executado (a) como TypeScript comum num motor JavaScript, (b) no interpretador do Dormant e (c) compilado; as saídas devem coincidir quando não há reinícios.
+- **Testes diferenciais:** o mesmo programa executado (a) como TypeScript comum no Node (o oráculo da Seção 7.3), (b) no interpretador do Dormant e (c) compilado; as saídas devem coincidir quando não há reinícios.
 - **Testes de retomada:** para cada ponto de suspensão de um programa, interromper a execução naquele ponto, retomar, e verificar que a saída final é a mesma de uma execução sem interrupções, tanto no replay quanto no snapshot.
 - **Testes de compatibilidade:** pares de versões de um mesmo Workflow, com os Pontos de suspensão que o diagnóstico deve apontar como incompatíveis (ou nenhum).
 - **Testes do Effect set:** Steps em código que a propagação de constantes e a remoção de blocos inalcançáveis provam inalcançável saem do Effect set refinado; os demais permanecem.

@@ -1,5 +1,9 @@
-//! Construtores curtos de AST para os testes escreverem a árvore esperada à mão.
+//! Construtores curtos de AST para os testes escreverem a árvore esperada à
+//! mão, o acesso ao Node ([`node`]) e o oráculo TypeScript ([`oracle`]).
 #![allow(dead_code)]
+
+pub mod node;
+pub mod oracle;
 
 use dormant::ast::{BinaryOp, Expr, UnaryOp};
 
