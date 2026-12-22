@@ -10,7 +10,7 @@
 import { decode, decodeAny, encode, formatLog, formatValue, idiv } from "./value.js";
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
-import { basename, dirname, resolve } from "node:path";
+import { basename, dirname, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inspect } from "node:util";
 
@@ -416,14 +416,19 @@ function ownValue(object, key) {
 
 // O arquivo que `path` indica, seguindo os links simbólicos. O último pode
 // apontar para um arquivo que ainda não existe, e o `realpath` não o segue.
+//
+// Quem resolve o caminho é o sistema: o `path.resolve` e o `realpathSync` sem
+// `native` apagam `link/..` do texto, e o `..` sobe a partir do alvo do link.
 function linkTarget(path) {
   try {
-    return fs.realpathSync(path);
+    return fs.realpathSync.native(path);
   } catch (err) {
     if (err.code !== "ENOENT") throw err;
     const link = fs.lstatSync(path, { throwIfNoEntry: false });
     if (!link?.isSymbolicLink()) return path;
-    return linkTarget(resolve(fs.realpathSync(dirname(path)), fs.readlinkSync(path)));
+    const target = fs.readlinkSync(path);
+    if (isAbsolute(target)) return linkTarget(target);
+    return linkTarget(`${fs.realpathSync.native(dirname(path))}/${target}`);
   }
 }
 

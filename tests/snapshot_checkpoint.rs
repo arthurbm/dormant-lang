@@ -532,6 +532,29 @@ fn o_checkpoint_pode_ser_um_link_simbolico() {
     assert_eq!(names_in(&real), ["c.json"]);
 }
 
+/// O `..` depois de um link sobe a partir do alvo dele. Apagar os dois do
+/// texto do caminho daria outro arquivo, e a retomada recomeçaria do zero.
+#[test]
+fn o_caminho_do_checkpoint_sobe_a_partir_do_alvo_do_link() {
+    let program = Snapshot::build(INVOICE);
+    let dir = TempDir::new("dir");
+    fs::create_dir_all(dir.0.join("data/v1")).unwrap();
+    symlink("data/v1", dir.0.join("current")).unwrap();
+    symlink("current/../c.json", dir.0.join("link.json")).unwrap();
+    for path in ["link.json", "current/../c.json"] {
+        let state = dir.0.join(path);
+        bill_at(&program, &state, &["--crash-after", "2"], CRASHED);
+        assert_eq!(names_in(&dir), ["current", "data", "link.json"], "{path}");
+        assert!(dir.0.join("data/c.json").exists(), "{path}");
+        // Com o alvo já no lugar, a gravação seguinte cai nele também.
+        bill_at(&program, &state, &["--crash-after", "1"], CRASHED);
+        assert_eq!(names_in(&dir), ["current", "data", "link.json"], "{path}");
+        let out = bill_at(&program, &state, &[], 0);
+        assert_eq!(out.stdout, format!("{REMINDER}\"em atraso\"\n"), "{path}");
+        fs::remove_file(dir.0.join("data/c.json")).unwrap();
+    }
+}
+
 #[test]
 fn a_gravacao_nao_toca_num_arquivo_temporario_alheio() {
     let program = Snapshot::build(INVOICE);
