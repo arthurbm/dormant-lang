@@ -16,6 +16,7 @@
 //! fora do lugar ou um valor, porque um palpite errado faria uma ilha sumir.
 
 mod lexer;
+mod names;
 
 use nom::{
     IResult, Parser,
@@ -33,6 +34,7 @@ use crate::parser::lexical::{ident, keyword, symbol};
 use crate::parser::program;
 
 use lexer::{Lexer, Token, TokenKind, WaterError};
+use names::PreludeNames;
 
 /// O texto de cada diretiva, sem as aspas.
 const DIRECTIVES: [&str; 2] = ["use workflow", "use step"];
@@ -54,6 +56,8 @@ pub fn parse_islands(source: &str) -> Result<IslandModule, ParseError> {
         prefix: None,
         header: None,
         body: None,
+        in_workflow: false,
+        names: PreludeNames::default(),
         module: IslandModule {
             workflows: Vec::new(),
             steps: Vec::new(),
@@ -61,6 +65,13 @@ pub fn parse_islands(source: &str) -> Result<IslandModule, ParseError> {
     };
     while let Some(token) = scanner.lexer.next().map_err(|err| scanner.water(err))? {
         scanner.token(token)?;
+    }
+    if let Some((name, offset)) = scanner.names.conflict() {
+        let message = format!(
+            "`{name}` aqui é o do prelúdio do Dormant, mas o arquivo tem outro com o mesmo nome; \
+             renomeie o do arquivo (se ele só existe para o `tsc`, declare-o com `declare`)"
+        );
+        return Err(scanner.error(offset, message));
     }
     Ok(scanner.module)
 }
@@ -104,6 +115,9 @@ struct Scanner<'a> {
     header: Option<Header>,
     /// A função de topo em cujo corpo o percurso está.
     body: Option<Declaration>,
+    /// Se esse corpo é o de um Workflow.
+    in_workflow: bool,
+    names: PreludeNames<'a>,
     module: IslandModule,
 }
 
@@ -112,9 +126,13 @@ impl<'a> Scanner<'a> {
         if let TokenKind::Str(text) = token.kind {
             self.census(&token, text)?;
         }
+        self.track_name(&token);
         // O `{` já conta: a chave que abre o corpo está no nível 1.
         match (self.lexer.depth(), token.kind) {
-            (0, TokenKind::Punct('}')) => self.body = None,
+            (0, TokenKind::Punct('}')) => {
+                self.body = None;
+                self.in_workflow = false;
+            }
             (0, _) => self.top_level(&token),
             (1, TokenKind::Punct('{')) => self.open_brace(),
             _ => {}
@@ -124,6 +142,25 @@ impl<'a> Scanner<'a> {
             expects_operand: self.expects_operand(&token),
         });
         Ok(())
+    }
+
+    /// Anota os nomes do prelúdio que o arquivo declara e os que um Workflow
+    /// usa.
+    fn track_name(&mut self, token: &Token<'a>) {
+        if self.in_workflow {
+            self.names.read(token);
+            return;
+        }
+        let at = names::Place {
+            top_level: self.lexer.depth() == 0,
+            starts_statement: self.lexer.depth() == 0 && self.starts_statement(token),
+            names_function: self
+                .header
+                .is_some_and(|header| header.parens == 0 && !header.has_params),
+            previous: self.previous.map(|previous| previous.kind),
+            rest: &self.source[token.start..],
+        };
+        self.names.declare(token, &at);
     }
 
     /// Um token fora de qualquer chave: acompanha as declarações de função.
@@ -306,6 +343,7 @@ impl<'a> Scanner<'a> {
         if directive == Directive::Workflow {
             let (_, function) = program::function(island).map_err(|err| self.syntax(err))?;
             self.module.workflows.push(function);
+            self.in_workflow = true;
             return Ok(());
         }
         let (_, step) = step_signature(island).map_err(|err| {

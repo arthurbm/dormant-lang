@@ -468,3 +468,75 @@ fn aninhamento_profundo_na_agua_nao_estoura_a_pilha() {
     let module = islands(&format!("const a = {templates};\n{braces}\n{STEP}"));
     assert_eq!(step_names(&module), ["buscar"]);
 }
+
+#[test]
+fn todo_terminador_de_linha_acaba_um_comentario() {
+    for newline in ['\n', '\r', '\u{2028}', '\u{2029}'] {
+        let source = format!(
+            "#!/usr/bin/env node{newline}// texto{newline}export async function w(): Promise<int> {{ \"use workflow\"; return 1; }}"
+        );
+        assert_eq!(islands(&source).workflows.len(), 1, "{newline:?}");
+    }
+}
+
+/// Um Workflow que usa `idiv` e `sleep`, depois de `water`.
+fn uses_prelude(water: &str) -> String {
+    format!(
+        "{water}\nexport async function w(): Promise<int> {{ \"use workflow\"; await sleep(1); return idiv(4, 2); }}"
+    )
+}
+
+#[test]
+fn um_workflow_nao_usa_um_nome_do_preludio_que_o_arquivo_redefine() {
+    for water in [
+        "function idiv(a: int, b: int): int { return a + b; }",
+        "export function idiv(a: int, b: int): int { return a + b; }",
+        "function* idiv() {}",
+        "const idiv = (a: int, b: int) => a + b;",
+        "export const idiv = Math.max;",
+        "let outro = 1, idiv = Math.max;",
+        "var idiv: any = Math.max",
+        "const { idiv } = contas;",
+        "const { max: idiv } = Math;",
+        "const { a = idiv(1, 2), idiv } = contas;",
+        "const [idiv] = lista;",
+        "class idiv {}",
+        "import idiv from \"./contas\";",
+        "import * as idiv from \"./contas\";",
+        "import { somar, idiv } from \"./contas\";",
+        "import {\n  dividir as idiv,\n} from \"./contas\";",
+        "declare const x: int;\nfunction idiv() {}",
+    ] {
+        let source = uses_prelude(water);
+        let (line, _, message) = refused(&source);
+        assert_eq!(line, source.lines().count(), "{source}");
+        assert!(message.contains("`idiv` aqui é o do prelúdio"), "{message}");
+    }
+    // O Workflow pode vir antes da declaração.
+    let (_, _, message) = refused(&format!("{}\nfunction sleep() {{}}", uses_prelude("")));
+    assert!(message.contains("`sleep` aqui"), "{message}");
+}
+
+#[test]
+fn nomes_do_preludio_que_nao_mudam_o_workflow_sao_aceitos() {
+    for water in [
+        "declare function idiv(a: int, b: int): int;\ndeclare function sleep(ms: int): Promise<void>;",
+        "export declare const idiv: (a: int, b: int) => int;",
+        "import type { idiv } from \"./tipos\";",
+        "import { type idiv } from \"./tipos\";",
+        "import { idiv as dividir } from \"./contas\";",
+        "import(\"./contas\").then((idiv) => idiv);",
+        "const metade = idiv(4, 2);",
+        "const x = calcular(1, idiv);",
+        "function livre() { const sleep = 1; function idiv() {} }",
+        "const contas = { idiv: 1, sleep() {} };",
+        "class Contas { idiv() {} }",
+        "contas.idiv = 1;",
+    ] {
+        assert_eq!(islands(&uses_prelude(water)).workflows.len(), 1);
+    }
+    // Sem um Workflow que use o nome, não há o que confundir.
+    islands(
+        "function sleep(ms: number) {}\nexport async function w(): Promise<int> { \"use workflow\"; return 1; }",
+    );
+}

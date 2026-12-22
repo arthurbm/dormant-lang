@@ -74,6 +74,10 @@ pub fn prelude(name: &str) -> Option<Prelude> {
     }
 }
 
+pub fn is_prelude(name: &str) -> bool {
+    prelude(name).is_some()
+}
+
 /// O motivo por que `name` não pode ser declarado, se houver.
 pub fn why_not_declarable(name: &str) -> Option<&'static str> {
     if is_js_reserved(name) {
