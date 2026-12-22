@@ -312,6 +312,19 @@ fn o_censo_recusa_o_texto_da_diretiva_usado_como_valor() {
 }
 
 #[test]
+fn o_censo_vale_dentro_de_um_workflow() {
+    for line in [
+        "const x = «\"use step\";",
+        "«\"use step\";",
+        "«\"use workflow\";",
+        "if (true) { «\"use step\"; }",
+    ] {
+        let source = format!("async function w(): Promise<void> {{ \"use workflow\"; {line} }}");
+        refused_at_mark(&source, "função declarada no nível superior");
+    }
+}
+
+#[test]
 fn quase_uma_diretiva_no_comeco_de_uma_funcao_de_topo_e_recusada() {
     let function = |text: &str| {
         format!("const a = 1;\nasync function f(): Promise<int> {{\n  «{text};\n  return 1;\n}}")
