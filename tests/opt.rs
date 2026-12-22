@@ -3,7 +3,9 @@
 
 mod semantic_support;
 
-use dormant::opt::{eliminate_common_subexpressions, propagate_constants};
+use dormant::opt::{
+    eliminate_common_subexpressions, eliminate_dead_code, optimize, propagate_constants,
+};
 use dormant::tac::{self, Function};
 use semantic_support::accepts;
 
@@ -613,5 +615,271 @@ mod common_subexpressions {
               return $t5
             "#,
         );
+    }
+}
+
+mod dead_code {
+    use super::*;
+
+    #[track_caller]
+    fn assert_dce(source: &str, expected: &str) {
+        assert_blocks(eliminate_dead_code, source, expected);
+    }
+
+    #[test]
+    fn uma_cadeia_de_valores_que_ninguem_le_some_inteira() {
+        // `c` está morta; sem ela, `b` também; sem `b`, `a`.
+        assert_dce(
+            "function f(n: int): int {
+               const a = n + 1;
+               const b = [a, -a];
+               const c = b;
+               return n;
+             }",
+            "
+            L0:
+              return n
+            ",
+        );
+    }
+
+    #[test]
+    fn uma_cadeia_que_atravessa_blocos_some_na_repeticao() {
+        assert_dce(
+            "function f(n: int, c: boolean): int {
+               const a = n * 2;
+               let b = 0;
+               if (c) { b = a; }
+               const d = b;
+               return n;
+             }",
+            "
+            L0:
+              ifFalse c goto L2 else L1
+            L1:
+              goto L2
+            L2:
+              return n
+            ",
+        );
+    }
+
+    #[test]
+    fn uma_escrita_coberta_por_outra_some_e_a_que_um_laco_le_fica() {
+        assert_dce(
+            "function f(n: int): int {
+               let x = n * 3;
+               x = 0;
+               while (n > 0) { x = x + n; n = n - 1; }
+               return x;
+             }",
+            "
+            L0:
+              x = 0
+              goto L1
+            L1:
+              $t0 = n > 0
+              ifFalse $t0 goto L3 else L2
+            L2:
+              x = x + n
+              n = n - 1
+              goto L1
+            L3:
+              return x
+            ",
+        );
+    }
+
+    const HELPERS: &str = "
+        function pura(n: int): int { return n * 2; }
+        function falha(n: int): int { return idiv(1, n); }
+        function para(n: int): int { while (n !== 0) { n = n - 1; } return n; }
+        function imprime(n: int): int { console.log(n); return n; }";
+
+    #[test]
+    fn so_chamadas_puras_sao_removidas() {
+        assert_dce(
+            &format!(
+                "{HELPERS}
+                 function f(n: int): void {{
+                   const a = pura(n);
+                   pura(n);
+                   const b = falha(n);
+                   const c = para(n);
+                   const d = imprime(pura(n));
+                   console.log(\"fim\");
+                 }}"
+            ),
+            r#"
+            L0:
+              b = call falha(n) [pode falhar]
+              c = call para(n) [pode falhar]
+              $t0 = call pura(n)
+              d = call imprime($t0) [impura]
+              log("fim")
+              return
+            "#,
+        );
+    }
+
+    #[test]
+    fn contas_que_podem_falhar_ficam_mesmo_sem_leitor() {
+        assert_dce(
+            "function f(xs: int[], n: int): int {
+               const a = idiv(1, n);
+               const b = 1 % n;
+               const c = xs[n];
+               const d = 1 / n;
+               return n;
+             }",
+            "
+            L0:
+              a = 1 idiv n
+              b = 1 % n
+              c = xs[n]
+              return n
+            ",
+        );
+    }
+
+    #[test]
+    fn um_laco_que_nao_termina_fica() {
+        assert_dce(
+            "function f(n: int): int { let i = 0; while (n === n) { i = 1; } return n; }",
+            "
+            L0:
+              goto L1
+            L1:
+              $t0 = n === n
+              ifFalse $t0 goto L3 else L2
+            L2:
+              goto L1
+            L3:
+              return n
+            ",
+        );
+    }
+
+    #[test]
+    fn um_laco_sem_saida_nao_tem_return_e_a_analise_ainda_funciona() {
+        assert_dce(
+            "function f(n: int): int {
+               while (true) { const morta = n + 1; n = n - 1; console.log(n); }
+             }",
+            "
+            L0:
+              goto L1
+            L1:
+              n = n - 1
+              log(n)
+              goto L1
+            ",
+        );
+    }
+
+    #[test]
+    fn um_step_perde_o_destino_morto_e_continua_sendo_chamado() {
+        assert_dce(
+            r#"async function s(n: int): Promise<int> { "use step"; return n; }
+               async function w(n: int): Promise<int> {
+                 "use workflow";
+                 const a = await s(n * 2);
+                 let b = await s(n);
+                 b = await s(b);
+                 await sleep(n);
+                 return b;
+               }"#,
+            "
+            L0:
+              $t0 = n * 2
+              suspend #0 step s($t0) goto L1
+            L1:
+              suspend #1 b = step s(n) goto L2
+            L2:
+              suspend #2 b = step s(b) goto L3
+            L3:
+              suspend #3 sleep(n) goto L4
+            L4:
+              return b
+            ",
+        );
+    }
+
+    #[test]
+    fn o_tac_so_declara_os_lugares_em_uso() {
+        let mut f = lowered("function f(a: int, b: int): int { const c = b * 2; return a; }");
+        eliminate_dead_code(&mut f);
+        assert_eq!(f.to_string(), "f(a: int, b: int): int\nL0:\n  return a\n");
+    }
+}
+
+mod pipeline {
+    use super::*;
+
+    #[test]
+    fn os_passes_se_completam_em_todas_as_funcoes() {
+        let mut program = tac::lower(&accepts(
+            r#"function preco(n: int): int {
+                 const taxa = 2 * 5;
+                 return n * taxa + n * taxa;
+               }
+               async function cobrar(valor: int): Promise<int> {
+                 "use step";
+                 const depurar = false;
+                 if (depurar) { console.log("valor", valor); }
+                 return valor;
+               }
+               async function w(n: int): Promise<int> {
+                 "use workflow";
+                 const SIMULAR = true;
+                 const total = preco(n);
+                 if (SIMULAR) { return total; }
+                 const pago = await cobrar(total);
+                 return pago;
+               }"#,
+        ));
+        optimize(&mut program);
+        let expected = "\
+workflow w(n: int): int
+  var total: int
+L0:
+  total = call preco(n)
+  goto L1
+L1:
+  return total
+
+step cobrar(valor: int): int
+L0:
+  goto L1
+L1:
+  return valor
+
+helper preco(n: int): int
+  var $t0: int
+  var $t1: int
+  var $t2: int
+L0:
+  $t0 = n * 10
+  $t1 = $t0
+  $t2 = $t0 + $t1
+  return $t2
+";
+        assert_eq!(program.to_string(), expected);
+    }
+
+    #[test]
+    fn otimizar_de_novo_nao_muda_nada() {
+        for path in [
+            "valid/invoice.ts",
+            "semantic/valid/numbers.ts",
+            "semantic/valid/purity.ts",
+        ] {
+            let path = format!("{}/tests/fixtures/{path}", env!("CARGO_MANIFEST_DIR"));
+            let mut program = tac::lower(&accepts(&std::fs::read_to_string(path).unwrap()));
+            optimize(&mut program);
+            let once = program.clone();
+            optimize(&mut program);
+            assert_eq!(program, once);
+        }
     }
 }

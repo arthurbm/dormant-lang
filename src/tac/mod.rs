@@ -12,6 +12,8 @@
 mod display;
 mod lower;
 
+use std::collections::BTreeSet;
+
 use crate::cfg::{BlockId, Cfg};
 use crate::ty::Ty;
 use crate::typed::{BinaryOp, Purity, Signature, SuspensionId, UnaryOp, Var, VarId};
@@ -61,6 +63,24 @@ impl Function {
             Operand::Const(constant) => &constant.ty,
             Operand::Local(local) => self.local_ty(*local),
         }
+    }
+
+    /// Os parâmetros e os lugares que alguma instrução lê ou escreve. Uma
+    /// otimização pode deixar os outros sem uso.
+    pub fn used_locals(&self) -> BTreeSet<Local> {
+        let params = 0..self.signature.params.len();
+        let mut used: BTreeSet<Local> = params.map(|index| Local::Var(VarId(index))).collect();
+        for block in &self.cfg.blocks {
+            let operands = block.instrs.iter().flat_map(Instr::operands);
+            for operand in operands.chain(block.terminator.operands()) {
+                if let Operand::Local(local) = operand {
+                    used.insert(*local);
+                }
+            }
+            used.extend(block.instrs.iter().filter_map(Instr::dst));
+            used.extend(block.terminator.dst());
+        }
+        used
     }
 
     /// Cria um temporário novo.

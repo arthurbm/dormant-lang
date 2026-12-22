@@ -195,7 +195,6 @@ fn codigo_depois_do_return_nao_vira_bloco() {
          }",
         "
         helper f(a: boolean): int
-          var n: int
         L0:
           ifFalse a goto L2 else L1
         L1:
