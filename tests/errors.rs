@@ -141,3 +141,51 @@ fn await_depois_de_return_ganha_a_dica_do_await() {
         err.message
     );
 }
+
+/// O JavaScript encerra o `return` na quebra de linha, e o que vem depois é
+/// outro comando. Ler os dois como um só mudaria o que o programa faz.
+#[test]
+fn return_separado_do_valor_por_uma_quebra_de_linha_e_recusado() {
+    // O comentário não esconde a quebra de linha.
+    assert_position("return-newline.ts", 2, 39);
+    let message = error_of("return-newline.ts").message;
+    assert!(message.contains("uma quebra de linha"), "{message}");
+
+    let error = |source: &str| parse_program(source).unwrap_err();
+    for newline in ["\n", "\r", "\r\n", "\n\n  "] {
+        let err = error(&format!("function f(): int {{ return{newline}1; }}"));
+        assert_eq!((err.line, err.column), (1, 27), "{newline:?}: {err}");
+        assert!(err.message.contains("esperava `;`"), "{err}");
+        assert!(err.message.contains("uma quebra de linha"), "{err}");
+    }
+    // A dica é só para o `return`, e só se há um valor depois.
+    for source in [
+        "function f(): void { return\n}",
+        "function f(): void { return }",
+        "function f(): void { xreturn\n g(); }",
+    ] {
+        let err = error(source);
+        assert!(!err.message.contains("quebra de linha"), "{err}");
+    }
+    // Aqui os dois sentidos são o mesmo.
+    for source in [
+        "function f(): void { return\n; }",
+        "function f(): int { return 1\n; }",
+        "function f(): int { return 1 +\n 2; }",
+    ] {
+        parse_program(source).unwrap_or_else(|err| panic!("{source}: {err}"));
+    }
+}
+
+#[test]
+fn comentario_de_linha_acaba_onde_acaba_no_javascript() {
+    let one = parse_program("function f(): int { return 1; }").unwrap();
+    let source = "function f(): int { // texto\r return 1; }";
+    assert_eq!(parse_program(source).unwrap(), one);
+    // Os outros dois terminadores acabam o comentário, mas não são espaço na
+    // gramática. O código depois deles é recusado, e não ignorado.
+    for newline in ['\u{2028}', '\u{2029}'] {
+        let source = format!("function f(): int {{ // texto{newline} return 1; }}");
+        parse_program(&source).expect_err(&source);
+    }
+}

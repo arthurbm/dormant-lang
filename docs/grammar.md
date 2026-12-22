@@ -10,7 +10,7 @@ int        ::= "0" | [1-9] [0-9]*
 float      ::= ( "0" | [1-9] [0-9]* ) "." [0-9]+
 string     ::= '"' ( [^"\\\r\n] | "\\" . )* '"'
 whitespace ::= [ \t\r\n]+                         (* descartado *)
-comment    ::= "//" [^\n]*                        (* descartado *)
+comment    ::= "//" [^\n\r\u2028\u2029]*          (* descartado; acaba onde acaba em JavaScript *)
 ```
 
 Palavras reservadas: `async await const else export false function if let return true while`.
@@ -35,7 +35,7 @@ ExprStmt     ::= Value ";"
 Value        ::= "await"? Expr
 If           ::= "if" "(" Expr ")" Block ( "else" ( Block | If ) )?
 While        ::= "while" "(" Expr ")" Block
-Return       ::= "return" Expr? ";"
+Return       ::= "return" Expr? ";"                (* sem quebra de linha antes de Expr *)
 
 Expr         ::= Or
 Or           ::= And ( "||" And )*

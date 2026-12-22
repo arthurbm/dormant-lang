@@ -6,10 +6,10 @@ O Dormant é construído em quatro Entregas, uma por etapa do compilador. Cada E
 |---|---|---|---|
 | **1** | Definição da linguagem | Tese, posicionamento e regras específicas ([`design.md`](design.md)) | ✅ definida |
 | **2** | Gramática ([`grammar.md`](grammar.md)); parser em `nom` para todo o subconjunto da v1, que devolve a AST e rejeita entrada que sobra; `dormant parse arquivo.ts` imprime a AST; suíte `cargo test` com programas válidos (AST esperada) e inválidos | Reconhecimento das diretivas `"use workflow"` / `"use step"` | ✅ implementada ([`design.md`](design.md), Seção 7.1) |
-| **3** | Verificador de tipos; interpretador | Regras de durabilidade no verificador; Effect set conservador; interpretador com **replay** (log de Steps), demonstrado matando o processo no meio e retomando | ⏳ próxima |
-| **4** | Geração de TAC; CFG; propagação de constantes, eliminação de código morto, eliminação de subexpressões comuns | Liveness nos pontos de suspensão; geração da máquina de estados com **snapshot**, em JavaScript gerado a partir do TAC otimizado (`dormant build arquivo.ts -o <dir>`); Runtime mínimo em JavaScript, independente do motor JavaScript; Stack map com diagnóstico de compatibilidade entre versões (`dormant compat`); Effect set refinado por propagação de constantes e DCE; modo opcional `--islands` para interoperabilidade com `tsc` ([ADR 0006](adr/0006-e3-e4-contracts-and-islands.md)) | — |
+| **3** | Verificador de tipos; interpretador | Regras de durabilidade no verificador; Effect set conservador; interpretador com **replay** (log de Steps), demonstrado matando o processo no meio e retomando (`dormant check` e `dormant run`) | ✅ implementada ([`design.md`](design.md), Seções 7.2, 7.3 e 7.5) |
+| **4** | Geração de TAC; CFG; propagação de constantes, eliminação de código morto, eliminação de subexpressões comuns | Liveness nos pontos de suspensão; geração da máquina de estados com **snapshot**, em JavaScript gerado a partir do TAC otimizado (`dormant build arquivo.ts -o <dir>`); Runtime mínimo em JavaScript, independente do motor JavaScript; Stack map com diagnóstico de compatibilidade entre versões (`dormant compat`); Effect set refinado por propagação de constantes e DCE; modo opcional `--islands` para interoperabilidade com `tsc` ([ADR 0006](adr/0006-e3-e4-contracts-and-islands.md)) | ✅ implementada ([`design.md`](design.md), Seções 7.4 e 7.6 a 7.9) |
 
-Ao final, o projeto terá implementado **as duas estratégias de retomada** (replay no interpretador, snapshot no compilador), o que permite compará-las com base em implementação própria.
+O projeto implementa **as duas estratégias de retomada** (replay no interpretador, snapshot no compilador), o que permite compará-las com base em implementação própria. Os testes diferenciais rodam o mesmo programa como TypeScript comum, com Replay e com Snapshot, e exigem a mesma saída.
 
 ## Riscos
 
@@ -20,6 +20,15 @@ Ao final, o projeto terá implementado **as duas estratégias de retomada** (rep
 | Curva do Rust somada à de compiladores | Parser em `nom`, como o MiniC, e Entrega 2 com escopo mínimo (parser, AST, testes); se faltar tempo, as mensagens de erro com linha:coluna são o primeiro corte, nunca os testes |
 | Alvo JavaScript considerado alto nível demais | A descida relevante acontece em TAC → máquina de estados, e o JavaScript é gerado a partir do TAC otimizado, não da AST. Se não bastar, a Opção B (bytecode próprio executado por uma VM em Rust) entra como segundo back-end sobre o mesmo TAC e substitui o back-end JavaScript na Entrega 4; o back-end JavaScript vai para depois do semestre ([ADR 0005](adr/0005-rust-compiler-js-target.md)) |
 | Camada durável crescer além do prazo | O Effect set e o diagnóstico de compatibilidade reaproveitam análises já feitas (Steps no verificador, liveness no TAC); se a Entrega atrasar, são os primeiros a sair, sem afetar a máquina de estados |
+
+## Limites conhecidos da v1
+
+- O parser é recursivo. Algumas centenas de parênteses ou de `else if` aninhados estouram a pilha e derrubam o processo.
+- O `tsc` recusa comparar constantes de literais diferentes (`const x = 1; return x === 2;`), e o `dormant check` aceita.
+- O `dormant compat` compara os Pontos de suspensão pela posição. Um ponto inserido no meio, ao lado de outro com o mesmo Stack map, só gera aviso ([`design.md`](design.md), Seção 7.8).
+- "Compatível" fala do formato do Checkpoint, e não do resultado. Uma constante trocada na versão nova vale para o resto de uma execução antiga, mesmo que a parte já executada tenha usado a outra ([`design.md`](design.md), Seção 7.8).
+- No modo `--islands`, o scanner não reconhece expressões regulares ([`design.md`](design.md), Seção 7.9).
+- Nada impede dois processos de usar o mesmo log ou o mesmo Checkpoint ao mesmo tempo.
 
 ## Depois da v1
 

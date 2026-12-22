@@ -51,6 +51,7 @@ O registro completo da escolha da tese (critérios, candidatas, notas e por que 
 |---|---|
 | [MiniC](https://github.com/rbonifacio/MiniC) | Linguagem explorada nas aulas da turma de EC. Rust + `nom` 7; parser, type checker, interpretador e gerador de TAC (`src/ir/tac.rs`); sem otimizações nem back-end ainda (o diagrama de `docs/tac_rules.tex` prevê TAC → RISC-V ou LLVM IR). Referência de técnica para cada Entrega do Dormant, não base de código ([ADR 0005](adr/0005-rust-compiler-js-target.md)). `docs/` é um bom modelo de documentação |
 | [nom](https://github.com/rust-bakery/nom) | "Rust parser combinator framework" (versão atual: 8). Biblioteca do parser da Entrega 2, a mesma do MiniC |
+| L. Moonen, [*Generating Robust Parsers using Island Grammars*](https://ir.cwi.nl/pub/4325), WCRE 2001 | Regras detalhadas para as construções de interesse (ilhas) e regras frouxas para o resto (água): a base do modo `--islands`. O autor voltou ao tema em *Robust Parsing using Island Grammars Revisited* (WCRE 2011) |
 | [SmartTS](https://github.com/rbonifacio/SmartTS) | Linguagem das aulas da turma de CC. Haskell + Megaparsec; gera LLTZ (Tezos). `docs/09-projects.md` lista as features do projeto padrão |
 | [miniLisp](https://github.com/rbonifacio/miniLisp) | Scala; mostra os dois estilos de parser (ANTLR e combinators) |
 | [ScalaWhileLang](https://github.com/rbonifacio/ScalaWhileLang) e TIP | Análises de fluxo de dados (reaching definitions, very busy expressions): referência para a Entrega 4 |
