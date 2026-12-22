@@ -10,13 +10,16 @@ use nom::{
     IResult, Parser,
     branch::alt,
     combinator::{cut, map, opt, value},
+    error::Error,
     multi::many_till,
     sequence::{preceded, terminated},
 };
 
 use crate::ast::{Block, DeclKind, Else, If, Stmt, Value};
 use crate::parser::expressions::expr;
-use crate::parser::lexical::{ident, is_line_terminator, keyword, semicolon, symbol};
+use crate::parser::lexical::{
+    RETURN_ENDS_AT_NEWLINE, ident, is_line_terminator, keyword, semicolon, symbol,
+};
 use crate::parser::program::type_;
 
 /// `Stmt ::= VarDecl | Assign | If | While | Return | ExprStmt`
@@ -148,8 +151,8 @@ pub fn while_stmt(input: &str) -> IResult<&str, Stmt> {
 pub fn return_stmt(input: &str) -> IResult<&str, Stmt> {
     let (rest, word) = keyword("return").parse(input)?;
     let gap = &input[word.len()..input.len() - rest.len()];
-    if gap.contains(is_line_terminator) {
-        return map(cut(semicolon), |_| Stmt::Return(None)).parse(rest);
+    if gap.contains(is_line_terminator) && !rest.starts_with([';', '}']) {
+        return Err(nom::Err::Failure(Error::new(rest, RETURN_ENDS_AT_NEWLINE)));
     }
     map(cut(terminated(opt(expr), semicolon)), Stmt::Return).parse(rest)
 }

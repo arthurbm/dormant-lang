@@ -4,7 +4,9 @@ use std::fmt;
 
 use nom::error::ErrorKind;
 
-use crate::parser::lexical::{EXPECTED_SEMICOLON, RESERVED, is_ident_char, is_line_terminator};
+use crate::parser::lexical::{
+    EXPECTED_SEMICOLON, RESERVED, RETURN_ENDS_AT_NEWLINE, is_ident_char, is_line_terminator,
+};
 
 /// Um erro de sintaxe. A linha e a coluna contam a partir de 1, e a coluna
 /// conta caracteres, não bytes.
@@ -37,20 +39,14 @@ impl ParseError {
             nom::Err::Incomplete(_) => ("", ErrorKind::Complete),
         };
         let mut offset = source.len() - rest.len();
-        if kind == EXPECTED_SEMICOLON {
+        if matches!(kind, EXPECTED_SEMICOLON | RETURN_ENDS_AT_NEWLINE) {
             offset = end_of_previous_token(source, offset);
         }
         let (line, column) = line_and_column(source, offset);
-        let mut message = message(rest, kind);
-        if kind == EXPECTED_SEMICOLON && splits_return(&source[..offset], &source[offset..]) {
-            message.push_str(
-                " (em JavaScript, uma quebra de linha logo depois do `return` o encerra)",
-            );
-        }
         ParseError {
             line,
             column,
-            message,
+            message: message(rest, kind),
         }
     }
 }
@@ -64,16 +60,6 @@ fn end_of_previous_token(source: &str, offset: usize) -> usize {
     source[..offset]
         .trim_end_matches([' ', '\t', '\r', '\n'])
         .len()
-}
-
-/// Se o `;` faltou entre um `return` e a expressão da linha seguinte.
-fn splits_return(before: &str, after: &str) -> bool {
-    let is_return = before
-        .strip_suffix("return")
-        .is_some_and(|before| !before.ends_with(is_ident_char));
-    let next = after.trim_start();
-    let gap = &after[..after.len() - next.len()];
-    is_return && gap.contains(is_line_terminator) && !next.starts_with('}')
 }
 
 /// A mensagem: o que foi encontrado no ponto da falha, com o que faltou
@@ -95,6 +81,12 @@ fn message(rest: &str, kind: ErrorKind) -> String {
     if kind == EXPECTED_SEMICOLON {
         return format!("esperava `;`, encontrou {found}{hint}");
     }
+    if kind == RETURN_ENDS_AT_NEWLINE {
+        return format!(
+            "esperava `;`, encontrou {found} (em JavaScript, uma quebra de linha depois do \
+             `return` o encerra, e o valor precisa começar na mesma linha)"
+        );
+    }
     format!("erro de sintaxe: encontrou {found}{hint}")
 }
 
@@ -109,11 +101,23 @@ fn found_token(rest: &str) -> Option<&str> {
     }
 }
 
-/// A linha e a coluna (a partir de 1) do byte `offset` de `source`.
+/// A linha e a coluna (a partir de 1) do byte `offset` de `source`. As linhas
+/// acabam onde acabam em JavaScript, e `\r\n` é uma quebra só.
 fn line_and_column(source: &str, offset: usize) -> (usize, usize) {
-    let before = &source[..offset];
-    let line = before.matches('\n').count() + 1;
-    let line_start = before.rfind('\n').map_or(0, |i| i + 1);
-    let column = before[line_start..].chars().count() + 1;
+    let mut line = 1;
+    let mut line_start = 0;
+    let mut chars = source.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
+        let is_half = c == '\r' && matches!(chars.peek(), Some((_, '\n')));
+        let next = at + c.len_utf8();
+        if next > offset {
+            break;
+        }
+        if is_line_terminator(c) && !is_half {
+            line += 1;
+            line_start = next;
+        }
+    }
+    let column = source[line_start..offset].chars().count() + 1;
     (line, column)
 }

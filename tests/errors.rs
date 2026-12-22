@@ -148,6 +148,8 @@ fn await_depois_de_return_ganha_a_dica_do_await() {
 fn return_separado_do_valor_por_uma_quebra_de_linha_e_recusado() {
     // O comentário não esconde a quebra de linha.
     assert_position("return-newline.ts", 2, 39);
+    let message = error_of("return-newline.ts").message;
+    assert!(message.contains("uma quebra de linha"), "{message}");
 
     let error = |source: &str| parse_program(source).unwrap_err();
     for newline in ["\n", "\r", "\r\n", "\n\n  "] {

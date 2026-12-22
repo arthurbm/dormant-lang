@@ -101,6 +101,10 @@ pub fn symbol<'a>(
 /// o único parser deste crate feito com `char`; os demais usam `tag`.
 pub const EXPECTED_SEMICOLON: ErrorKind = ErrorKind::Char;
 
+/// O `ErrorKind` de um `;` que faltou entre o `return` e um valor na linha de
+/// baixo. Nenhum parser do `nom` usado aqui o produz.
+pub const RETURN_ENDS_AT_NEWLINE: ErrorKind = ErrorKind::CrLf;
+
 /// O `;` que termina um comando. Usa `char`, e não [`symbol`], para que a
 /// falha tenha o `ErrorKind` [`EXPECTED_SEMICOLON`].
 pub fn semicolon(input: &str) -> IResult<&str, char> {
