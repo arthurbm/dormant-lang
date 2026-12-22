@@ -5,6 +5,7 @@
 //! `clap`) trocaria a linha `uso: …` pelo formato dele, e essa linha faz parte
 //! do contrato da CLI.
 
+pub mod check;
 pub mod parse;
 
 use std::process::ExitCode;
@@ -13,7 +14,9 @@ use dormant::ast::Program;
 
 /// Uma linha por subcomando. A primeira é literal: os testes da Entrega 2
 /// dependem dela.
-const USAGE: &str = "uso: dormant parse <arquivo>";
+const USAGE: &str = "\
+uso: dormant parse <arquivo>
+     dormant check <arquivo.ts>";
 
 /// Código de saída para erro no programa: de sintaxe ou de semântica.
 pub const PROGRAM_ERROR: u8 = 1;
