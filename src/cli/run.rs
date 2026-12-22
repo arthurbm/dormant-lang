@@ -8,7 +8,7 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
-use dormant::interpreter::{Crash, RunError, RunOptions, run_workflow};
+use dormant::interpreter::{Crash, RunError, RunOptions, find_workflow, run_workflow};
 use dormant::typed::Signature;
 use dormant::value::{Value, decode};
 
@@ -22,11 +22,16 @@ pub fn run(args: &[String]) -> ExitCode {
         Ok(program) => program,
         Err(code) => return code,
     };
-    let Some(workflow) = program.workflow(options.function) else {
-        return refuse(&format!(
-            "não há um Workflow `{}` em {path}",
-            options.function
-        ));
+    let log = Path::new(options.log);
+    let workflow = match find_workflow(&program, options.function, log) {
+        Ok(Some(workflow)) => workflow,
+        Ok(None) => {
+            return refuse(&format!(
+                "não há um Workflow `{}` em {path}",
+                options.function
+            ));
+        }
+        Err(err) => return fail(&options, &err),
     };
     let values = match decode_args(options.args, &workflow.signature) {
         Ok(values) => values,
@@ -34,30 +39,28 @@ pub fn run(args: &[String]) -> ExitCode {
     };
 
     let mut stdout = io::stdout();
-    let result = run_workflow(
-        &program,
-        workflow,
-        values,
-        Path::new(options.log),
-        options.run,
-        &mut stdout,
-    )
-    .and_then(|result| {
-        let json = serde_json::to_string(&result).expect("um valor sempre vira JSON");
-        writeln!(stdout, "{json}").map_err(RunError::Output)
-    });
+    let result = run_workflow(&program, workflow, values, log, options.run, &mut stdout).and_then(
+        |result| {
+            let json = serde_json::to_string(&result).expect("um valor sempre vira JSON");
+            writeln!(stdout, "{json}").map_err(RunError::Output)
+        },
+    );
     match result {
         Ok(()) => ExitCode::SUCCESS,
-        Err(err @ RunError::OpenLog(_)) => refuse(&format!("{}: {err}", options.log)),
-        Err(err @ RunError::SimulatedCrash(_)) => {
-            eprintln!("{path}: {err}");
-            ExitCode::from(super::SIMULATED_CRASH)
-        }
-        Err(err) => {
-            eprintln!("{path}: {err}");
-            ExitCode::from(super::PROGRAM_ERROR)
-        }
+        Err(err) => fail(&options, &err),
     }
+}
+
+/// Imprime por que a execução parou e devolve o código de saída.
+fn fail(options: &Options, err: &RunError) -> ExitCode {
+    if let RunError::OpenLog(_) = err {
+        return refuse(&format!("{}: {err}", options.log));
+    }
+    eprintln!("{}: {err}", options.path);
+    ExitCode::from(match err {
+        RunError::SimulatedCrash(_) => super::SIMULATED_CRASH,
+        _ => super::PROGRAM_ERROR,
+    })
 }
 
 /// Imprime o motivo e o uso, e devolve o código de uso errado.

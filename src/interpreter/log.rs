@@ -12,7 +12,7 @@
 //! [`ReplayDivergenceError`].
 
 use std::fmt;
-use std::fs::{File, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::vec;
@@ -275,6 +275,32 @@ impl Log {
     }
 }
 
+/// Confere que o log em `path` é de uma execução de `name`, e que esse
+/// Workflow ainda está no programa (`exists`). Se não há log, ou se a queda
+/// cortou o cabeçalho, não há o que conferir. Só lê o arquivo.
+pub fn check_workflow(path: &Path, name: &str, exists: bool) -> Result<(), OpenError> {
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(err.into()),
+    };
+    let contents = read_records(&bytes)?;
+    let Some(header) = contents.records.first() else {
+        return Ok(());
+    };
+    let (recorded, _) = header_fields(header)?;
+    let check = Check { line: header.line };
+    check.same("workflow", recorded, name)?;
+    if !exists {
+        let error = ReplayDivergenceError {
+            line: header.line,
+            message: format!("workflow: o log é de `{name}`, que não existe no código atual"),
+        };
+        return Err(error.into());
+    }
+    Ok(())
+}
+
 /// O que há no arquivo do log.
 struct Contents {
     records: Vec<Recorded>,
@@ -360,15 +386,20 @@ fn invalid_line(line: usize, err: &serde_json::Error) -> ReplayDivergenceError {
     }
 }
 
+/// O Workflow e os argumentos do cabeçalho.
+fn header_fields(header: &Recorded) -> Replayed<(&str, &[Json])> {
+    match &header.record {
+        Record::Header { workflow, args } => Ok((workflow, args)),
+        other => {
+            let check = Check { line: header.line };
+            Err(check.differs("kind", other.kind(), "header"))
+        }
+    }
+}
+
 fn check_header(header: &Recorded, workflow: &Signature, args: &[Value]) -> Replayed<()> {
     let check = Check { line: header.line };
-    let Record::Header {
-        workflow: recorded_workflow,
-        args: recorded_args,
-    } = &header.record
-    else {
-        return Err(check.differs("kind", header.record.kind(), "header"));
-    };
+    let (recorded_workflow, recorded_args) = header_fields(header)?;
     check.same("workflow", recorded_workflow, &workflow.name)?;
     check.args(&workflow.name, recorded_args, &workflow.params, args)
 }

@@ -209,7 +209,7 @@ fn quem_importa_executa_e_retoma_com_o_proprio_armazenamento() {
     );
     assert_eq!(
         stdout,
-        "queda simulada depois de gravar o ponto de suspensão 5\n\
+        "queda simulada depois de gravar o Ponto de suspensão 5\n\
          Lembrete: a fatura fatura-42-4700 ainda não foi paga.\n\
          em atraso 8\n"
     );
