@@ -334,14 +334,23 @@ fn read_records(bytes: &[u8]) -> Replayed<Contents> {
             });
             Tail::MissingNewline
         }
-        // Se nem a primeira linha está inteira, isto só é um log cortado se ao
-        // menos começa como um. Outro arquivo não pode ser apagado.
-        Err(err) if records.is_empty() && !last.starts_with(b"{") => {
+        // Só é uma linha cortada se o JSON acabou antes da hora. JSON inteiro
+        // que não é um evento veio de outro lugar, e descartá-lo esconderia a
+        // divergência.
+        Err(err) if !err.is_eof() || (records.is_empty() && !starts_as_header(last)) => {
             return Err(invalid_line(number, &err));
         }
         Err(_) => Tail::Truncated { end: end as u64 },
     };
     Ok(Contents { records, tail })
+}
+
+/// Se nem a primeira linha está inteira, o arquivo só é um log se ao menos
+/// começa como um. Outro arquivo não pode ser apagado.
+fn starts_as_header(first: &[u8]) -> bool {
+    let header = br#"{"kind":"header""#;
+    let len = first.len().min(header.len());
+    first[..len] == header[..len]
 }
 
 fn invalid_line(line: usize, err: &serde_json::Error) -> ReplayDivergenceError {

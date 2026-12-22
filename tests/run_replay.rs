@@ -233,6 +233,25 @@ fn a_ultima_linha_cortada_pela_queda_e_descartada() {
     }
 }
 
+#[test]
+fn json_inteiro_que_nao_e_um_evento_nao_e_uma_linha_cortada() {
+    let executor = Replay::new(INVOICE);
+    // Outro arquivo passado por engano em `--log` fica como estava.
+    let run = Run::new(&executor, "cobrar", "[42]");
+    for other in [
+        r#"{"x":1}"#,
+        r#"{"workflow":"cobrar","vars":{}}"#,
+        r#"{"x":"#,
+    ] {
+        assert_diverges(&run, other, 1, &["não é um evento válido"]);
+    }
+
+    // O último evento, ilegível e sem a quebra de linha, continua divergindo.
+    let run = bill_stopped_after(&executor, 2);
+    let log = log_text(&run).trim_end().replace("\"step\"", "\"stepp\"");
+    assert_diverges(&run, &log, 2, &["não é um evento válido"]);
+}
+
 /// Põe `log` no estado e roda o processo, que precisa acusar a divergência na
 /// linha dada, citando o que divergiu, sem mudar o log.
 #[track_caller]
