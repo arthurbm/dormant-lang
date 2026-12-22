@@ -121,6 +121,7 @@ fn json_que_nao_e_um_metadata_canonico_e_erro_de_leitura() {
         edited(&point(0, "stackMapHash"), None),
         // Vazio nas duas versões, seria "igual".
         edited(&point(0, "stackMapHash"), Some(json!(""))),
+        edited(&point(0, "stackMapHash"), Some(json!("sha256:83e4"))),
         edited(&point(0, "kind"), Some(json!("fetch"))),
         edited(&point(0, "vars"), Some(json!(["pedido"]))),
         edited(&point(0, "vars"), Some(json!({ "pedido": "number" }))),
