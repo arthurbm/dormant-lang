@@ -13,6 +13,7 @@ fn main() -> ExitCode {
     match command.as_str() {
         "check" => cli::check::run(args),
         "parse" => cli::parse::run(args),
+        "run" => cli::run::run(args),
         _ => cli::usage_error(),
     }
 }

@@ -7,6 +7,7 @@
 
 pub mod check;
 pub mod parse;
+pub mod run;
 
 use std::process::ExitCode;
 
@@ -16,7 +17,8 @@ use dormant::ast::Program;
 /// dependem dela.
 const USAGE: &str = "\
 uso: dormant parse <arquivo>
-     dormant check <arquivo.ts>";
+     dormant check <arquivo.ts>
+     dormant run <arquivo.ts> --fn <nome> --log <arquivo.jsonl> [--args '<json>'] [--time-scale <fator>] [--crash-after <n> | --crash-before <n>]";
 
 /// Código de saída para erro no programa: de sintaxe ou de semântica.
 pub const PROGRAM_ERROR: u8 = 1;
