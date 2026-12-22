@@ -1,8 +1,10 @@
 //! Construtores curtos de AST para os testes escreverem a árvore esperada à
-//! mão, o acesso ao Node ([`node`]), o oráculo TypeScript ([`oracle`]) e as
-//! execuções com queda e retomada ([`durable`], [`snapshot`]).
+//! mão, o acesso ao binário ([`cli`]) e ao Node ([`node`]), o oráculo
+//! TypeScript ([`oracle`]) e as execuções com queda e retomada ([`durable`],
+//! [`snapshot`]).
 #![allow(dead_code)]
 
+pub mod cli;
 pub mod durable;
 pub mod node;
 pub mod oracle;

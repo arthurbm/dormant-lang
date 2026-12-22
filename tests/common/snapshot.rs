@@ -5,6 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use super::cli::dormant_command;
 use super::durable::{Executor, Finished, Replay, TempPath};
 
 /// Um programa compilado num diretório temporário.
@@ -34,8 +35,7 @@ impl Snapshot {
     fn build_with(source: &Path, flags: &[&str], suffix: &'static str) -> Snapshot {
         let dir = TempDir::new("build");
         let out = Finished::of(
-            Command::new(env!("CARGO_BIN_EXE_dormant"))
-                .current_dir(env!("CARGO_MANIFEST_DIR"))
+            dormant_command()
                 .arg("build")
                 .args(flags)
                 .arg(source)

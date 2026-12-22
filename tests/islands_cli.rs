@@ -8,22 +8,13 @@ mod common;
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
+use common::cli::dormant;
 use common::durable::{Finished, Run, TempPath, crash_at_every_point};
 use common::snapshot::{Snapshot, TempDir};
 use serde_json::{Value as Json, json};
 
-const MIXED: &str = "tests/fixtures/islands/loja.ts";
-
-#[track_caller]
-fn dormant(args: &[&str]) -> Finished {
-    Finished::of(
-        Command::new(env!("CARGO_BIN_EXE_dormant"))
-            .args(args)
-            .current_dir(env!("CARGO_MANIFEST_DIR")),
-    )
-}
+const MIXED: &str = "tests/fixtures/islands/store.ts";
 
 /// Um diretório com o arquivo `name` dentro, e o caminho dele.
 fn source_file(name: &str, source: &str) -> (TempDir, PathBuf) {
@@ -52,9 +43,9 @@ fn check_imprime_o_effect_set_em_qualquer_posicao_da_flag() {
 #[test]
 fn sem_a_flag_o_arquivo_misto_continua_recusado() {
     let out = dormant(&["check", MIXED]).expect_code(1);
-    assert!(out.stderr.contains("loja.ts:"), "{}", out.stderr);
+    assert!(out.stderr.contains("store.ts:"), "{}", out.stderr);
     let out = dormant(&["parse", MIXED]).expect_code(1);
-    assert!(out.stderr.contains("loja.ts:"), "{}", out.stderr);
+    assert!(out.stderr.contains("store.ts:"), "{}", out.stderr);
 }
 
 #[test]
@@ -194,14 +185,14 @@ fn build_grava_o_modulo_irmao_e_nao_o_do_tsc() {
         names,
         [
             "dormant-runtime.js",
-            "loja.dormant.js",
-            "loja.metadata.json",
-            "package.json"
+            "package.json",
+            "store.dormant.js",
+            "store.metadata.json"
         ]
     );
     let module = fs::read_to_string(program.module()).unwrap();
     assert!(
-        module.contains("import * as $user from \"./loja.js\";\n"),
+        module.contains("import * as $user from \"./store.js\";\n"),
         "{module}"
     );
     assert!(
@@ -342,7 +333,7 @@ fn o_arquivo_misto_cai_e_retoma_em_cada_ponto() {
         export async function avisar(reserva) {{ log("avisar " + reserva); }}"#,
         serde_json::to_string(&diary.0).unwrap()
     );
-    fs::write(program.dir().join("loja.js"), user).unwrap();
+    fs::write(program.dir().join("store.js"), user).unwrap();
 
     let outputs = crash_at_every_point(&program, "comprar", r#"[["livro", "caneta"]]"#);
     assert_eq!(outputs, ["", "", "", "", "\"R-2: 4550\"\n"]);

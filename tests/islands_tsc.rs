@@ -13,7 +13,7 @@ use std::process::{Command, Output};
 use common::durable::{Executor, Finished, Run, crash_after_and_resume, crash_at_every_point};
 use common::snapshot::{Snapshot, TempDir};
 
-const MIXED: &str = "tests/fixtures/islands/loja.ts";
+const MIXED: &str = "tests/fixtures/islands/store.ts";
 const DIARY: &str = "cotar \"livro\", \"caneta\"\nreservar livro+caneta 45.50\navisar R-2\n";
 
 /// Compila `source` com o `tsc`, com `outDir` igual a `out`.
@@ -53,7 +53,7 @@ fn o_arquivo_misto_compilado_pelo_tsc_cai_e_retoma() {
     // O fonte fica num projeto próprio: é o `package.json` dele que diz ao
     // `tsc` para gerar ESM.
     let project = TempDir::new("project");
-    let source = project.0.join("loja.ts");
+    let source = project.0.join("store.ts");
     fs::copy(MIXED, &source).unwrap();
     fs::write(project.0.join("package.json"), "{ \"type\": \"module\" }").unwrap();
 
@@ -67,7 +67,7 @@ fn o_arquivo_misto_compilado_pelo_tsc_cai_e_retoma() {
         String::from_utf8_lossy(&out.stderr)
     );
     // Os dois compiladores escreveram no mesmo diretório.
-    assert!(program.dir().join("loja.js").exists());
+    assert!(program.dir().join("store.js").exists());
     assert_eq!(fs::read(program.module()).unwrap(), ours);
 
     let diary = project.0.join("diario.txt");

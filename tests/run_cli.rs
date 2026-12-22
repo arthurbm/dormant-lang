@@ -4,17 +4,9 @@
 mod common;
 
 use std::fs;
-use std::process::Command;
 
-use common::durable::{Finished, TempPath};
-
-fn dormant(args: &[&str]) -> Finished {
-    Finished::of(
-        Command::new(env!("CARGO_BIN_EXE_dormant"))
-            .current_dir(env!("CARGO_MANIFEST_DIR"))
-            .args(args),
-    )
-}
+use common::cli::dormant;
+use common::durable::TempPath;
 
 const INVOICE: &str = "tests/fixtures/valid/invoice.ts";
 

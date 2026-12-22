@@ -4,9 +4,9 @@
 mod common;
 
 use std::fs;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
-use common::durable::{CRASHED, Finished, Replay, Run, TempPath};
+use common::durable::{CRASHED, Finished, Replay, Run, TempPath, now_ms};
 use serde_json::{Value as Json, json};
 
 const INVOICE: &str = "tests/fixtures/valid/invoice.ts";
@@ -22,14 +22,6 @@ fn events(run: &Run) -> Vec<Json> {
     text.lines()
         .map(|line| serde_json::from_str(line).unwrap())
         .collect()
-}
-
-/// Agora, em milissegundos desde 1970.
-fn now_ms() -> f64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as f64
 }
 
 #[test]
