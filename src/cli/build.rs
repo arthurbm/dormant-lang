@@ -1,12 +1,12 @@
-//! `dormant build <arquivo.ts> -o <dir> [--emit-tac]`: compila o programa e
-//! grava os resultados em `<dir>`.
+//! `dormant build <arquivo.ts> -o <dir> [--emit-tac]`: compila o programa, com
+//! otimizações, e grava os resultados em `<dir>`.
 
 use std::io;
 use std::path::Path;
 use std::process::ExitCode;
 
 use dormant::codegen::{RUNTIME_FILE, javascript, metadata, runtime};
-use dormant::tac;
+use dormant::{opt, tac};
 
 struct Options<'a> {
     source: &'a str,
@@ -34,7 +34,8 @@ pub fn run(args: &[String]) -> ExitCode {
         Ok(program) => program,
         Err(code) => return code,
     };
-    let tac = tac::lower(&program);
+    let mut tac = tac::lower(&program);
+    opt::optimize(&mut tac);
     let mut files = vec![
         (module, javascript(&program, &tac)),
         (

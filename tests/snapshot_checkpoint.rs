@@ -144,13 +144,13 @@ fn valores_sem_representacao_em_json_atravessam_o_checkpoint() {
         r#"
         async function eco(xs: float[]): Promise<float[]> { "use step"; return xs; }
         async function nada(): Promise<void> { "use step"; }
-        function usar(v: void): void { return; }
+        async function usar(v: void): Promise<void> { "use step"; }
         export async function valores(zero: float): Promise<float[][]> {
           "use workflow";
           const xs = [zero / zero, 1 / zero, -1 / zero, -zero, 0.1];
           const vazio = await nada();
           const ys = await eco(xs);
-          usar(vazio);
+          await usar(vazio);
           return [xs, ys];
         }
         "#,

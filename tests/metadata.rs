@@ -7,6 +7,7 @@ use std::fs;
 use std::path::Path;
 
 use dormant::codegen::{Metadata, WorkflowMetadata, metadata};
+use dormant::opt::optimize;
 use dormant::tac::{self, Local, Operand, TempId, Terminator};
 use semantic_support::accepts;
 
@@ -325,4 +326,68 @@ fn o_json_segue_o_esquema_canonico_e_pode_ser_lido_de_volta() {
     let json = metadata.to_json();
     assert_eq!(json, expected);
     assert_eq!(serde_json::from_str::<Metadata>(&json).unwrap(), metadata);
+}
+
+/// Os metadados antes e depois das otimizações.
+fn before_and_after(source: &str) -> [WorkflowMetadata; 2] {
+    let program = accepts(source);
+    let mut tac = tac::lower(&program);
+    let before = metadata(&program, &tac);
+    optimize(&mut tac);
+    let after = metadata(&program, &tac);
+    [before, after].map(|mut metadata| metadata.workflows.remove("w").unwrap())
+}
+
+#[test]
+fn com_simular_ligado_o_step_inalcancavel_sai_do_effect_set_refinado() {
+    let [before, after] = before_and_after(
+        r#"async function buscarValor(pedido: int): Promise<int> { "use step"; return pedido; }
+           async function enviarCobranca(pedido: int, valor: int): Promise<boolean> {
+             "use step";
+             return true;
+           }
+           async function w(pedido: int): Promise<string> {
+             "use workflow";
+             const SIMULAR = true;
+             const valor = await buscarValor(pedido);
+             if (SIMULAR) { return "simulado"; }
+             const ok = await enviarCobranca(pedido, valor);
+             if (ok) { return "cobrado"; }
+             return "falhou";
+           }"#,
+    );
+    let all = ["buscarValor", "enviarCobranca"];
+    assert_eq!(before.effect_set.conservative, all);
+    assert_eq!(before.effect_set.refined, all);
+    assert_stack_maps(
+        &before,
+        &[
+            (0, "buscarValor", "SIMULAR: boolean, pedido: int"),
+            (1, "enviarCobranca", ""),
+        ],
+    );
+    assert_eq!(after.effect_set.conservative, all);
+    assert_eq!(after.effect_set.refined, ["buscarValor"]);
+    assert_stack_maps(&after, &[(0, "buscarValor", "")]);
+}
+
+#[test]
+fn o_checkpoint_encolhe_com_constantes_e_codigo_morto_e_nao_cresce_com_a_cse() {
+    let [before, after] = before_and_after(
+        r#"async function ler(n: int): Promise<int> { "use step"; return n; }
+           async function w(a: int, b: int): Promise<int> {
+             "use workflow";
+             const taxa = 10;
+             const soma = a + b;
+             const lido = await ler(a + b);
+             const nunca = lido * soma;
+             return (a + b) * taxa;
+           }"#,
+    );
+    assert_stack_maps(
+        &before,
+        &[(0, "ler", "a: int, b: int, soma: int, taxa: int")],
+    );
+    // `soma` tem o valor que o `return` recalcula, e mesmo assim não vai.
+    assert_stack_maps(&after, &[(0, "ler", "a: int, b: int")]);
 }

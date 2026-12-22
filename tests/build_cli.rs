@@ -243,3 +243,75 @@ fn build_nao_sobrescreve_o_proprio_fonte() {
     assert_eq!(fs::read_to_string(&source).unwrap(), before);
     assert!(!dir.join("dormant-runtime.js").exists());
 }
+
+#[test]
+fn build_otimiza_o_tac_o_javascript_e_os_metadados() {
+    let dir = out_dir("otimizado");
+    fs::create_dir_all(&dir).unwrap();
+    let source = dir.join("simular.ts");
+    fs::write(
+        &source,
+        r#"
+        function conferir(valor: int): int { return idiv(1000, valor); }
+        async function buscarValor(pedido: int): Promise<int> { "use step"; return pedido; }
+        async function enviarCobranca(valor: int): Promise<int> { "use step"; return valor; }
+        export async function cobrar(pedido: int): Promise<int> {
+          "use workflow";
+          const SIMULAR = true;
+          const valor = await buscarValor(pedido);
+          const conferido = conferir(valor);
+          const semLeitor = valor * 7;
+          const total = valor + valor * 2;
+          if (SIMULAR) { return total + valor * 2; }
+          const pago = await enviarCobranca(total);
+          return pago;
+        }
+        "#,
+    )
+    .unwrap();
+    let out = dir.join("out");
+    assert_success(&dormant(&[
+        "build",
+        source.to_str().unwrap(),
+        "-o",
+        out.to_str().unwrap(),
+        "--emit-tac",
+    ]));
+
+    let tac = fs::read_to_string(out.join("simular.tac")).unwrap();
+    let cobrar = tac.split("\n\n").next().unwrap();
+    assert_eq!(
+        cobrar,
+        "\
+workflow cobrar(pedido: int): int
+  var valor: int
+  var conferido: int
+  var total: int
+  var $t0: int
+  var $t1: int
+  var $t2: int
+L0:
+  suspend #0 valor = step buscarValor(pedido) goto L1
+L1:
+  conferido = call conferir(valor) [pode falhar]
+  $t0 = valor * 2
+  total = valor + $t0
+  goto L2
+L2:
+  $t1 = $t0
+  $t2 = total + $t1
+  return $t2"
+    );
+    let module = fs::read_to_string(out.join("simular.js")).unwrap();
+    assert!(module.contains("$conferido_3 = $$conferir("), "{module}");
+    assert!(!module.contains("SIMULAR"), "{module}");
+    let json = fs::read_to_string(out.join("simular.metadata.json")).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(
+        json["workflows"]["cobrar"]["effectSet"],
+        serde_json::json!({
+            "conservative": ["buscarValor", "enviarCobranca"],
+            "refined": ["buscarValor"]
+        })
+    );
+}
