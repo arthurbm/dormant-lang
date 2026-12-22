@@ -5,10 +5,11 @@
 mod common;
 
 use std::fs;
+use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use common::durable::{CRASHED, Finished, Run, TempPath};
-use common::node::{assert_success, node};
+use common::node::node;
 use common::snapshot::{Snapshot, TempDir};
 use serde_json::{Value as Json, json};
 
@@ -124,7 +125,7 @@ fn a_retomada_usa_o_checkpoint_e_ignora_args() {
     let edited = checkpoint_text(&run).replace("4700", "1");
     fs::write(&run.state.0, edited).unwrap();
 
-    let mut command = std::process::Command::new("node");
+    let mut command = Command::new("node");
     command
         .arg(program.module())
         .args(["--fn", "cobrar", "--args", "isto não é JSON"])
@@ -231,13 +232,10 @@ fn sleep_longo_dorme_em_fatias_ate_a_hora_certa() {
         module = program.module().display(),
         dir = program.dir().display(),
     );
-    let output = node()
-        .args(["--input-type=module", "--eval", &script])
-        .output()
-        .unwrap();
-    assert_success(&output);
+    let mut command = node();
+    command.args(["--input-type=module", "--eval", &script]);
     assert_eq!(
-        String::from_utf8(output.stdout).unwrap(),
+        Finished::of(&mut command).expect_code(0).stdout,
         "2147483647 2147483647 889032706 5184001000\n"
     );
 }
@@ -444,7 +442,7 @@ fn checkpoint_que_nao_abre_e_erro_de_uso() {
     let dir = TempDir::new("dir");
     let state = TempPath::new("state").0.join("sem/pasta.json");
     for path in [&dir.0, &state] {
-        let mut command = std::process::Command::new("node");
+        let mut command = Command::new("node");
         command
             .arg(program.module())
             .args(["--fn", "cobrar", "--args", "[42]", "--checkpoint"])
@@ -472,7 +470,7 @@ fn se_o_checkpoint_nao_grava_o_step_nao_roda() {
     let state = dir.0.join("c.json");
     // Um diretório no lugar do arquivo temporário impede a gravação.
     fs::create_dir(dir.0.join("c.json.tmp")).unwrap();
-    let mut command = std::process::Command::new("node");
+    let mut command = Command::new("node");
     command
         .arg(program.module())
         .args(["--fn", "um", "--checkpoint"])
@@ -491,7 +489,7 @@ fn a_gravacao_nao_deixa_arquivo_temporario() {
     let program = Snapshot::build(INVOICE);
     let dir = TempDir::new("dir");
     let state = dir.0.join("c.json");
-    let mut command = std::process::Command::new("node");
+    let mut command = Command::new("node");
     command
         .arg(program.module())
         .args(["--fn", "cobrar", "--args", "[42]", "--crash-after", "2"])

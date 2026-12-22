@@ -7,7 +7,7 @@ use std::fs;
 use std::process::Command;
 
 use common::durable::{Finished, TempPath};
-use common::node::{assert_success, node};
+use common::node::node;
 use common::snapshot::{Snapshot, TempDir};
 
 const INVOICE: &str = "tests/fixtures/valid/invoice.ts";
@@ -184,12 +184,9 @@ fn import(program: &Snapshot, script: &str) -> String {
         program.module().display(),
         program.dir().display(),
     );
-    let output = node()
-        .args(["--input-type=module", "--eval", &script])
-        .output()
-        .unwrap();
-    assert_success(&output);
-    String::from_utf8(output.stdout).unwrap()
+    let mut command = node();
+    command.args(["--input-type=module", "--eval", &script]);
+    Finished::of(&mut command).expect_code(0).stdout
 }
 
 #[test]
