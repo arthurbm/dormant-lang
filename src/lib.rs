@@ -6,6 +6,7 @@
 //! ([`tac`]) e o seu grafo de fluxo de controle ([`cfg`]). O binário `dormant`
 //! (em `src/main.rs`) é uma camada fina sobre a biblioteca.
 
+pub mod analysis;
 pub mod ast;
 pub mod cfg;
 pub mod checker;
