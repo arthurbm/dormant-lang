@@ -1,25 +1,30 @@
-//! `dormant run` contra o oráculo: o mesmo programa, no interpretador e como
-//! TypeScript comum no Node, imprime e devolve a mesma coisa, byte a byte
-//! (issue #11).
+//! Os três executores: o mesmo programa, como TypeScript comum no Node (o
+//! oráculo), no interpretador (`dormant run`, com Replay) e compilado
+//! (`dormant build`, com Snapshot), imprime e devolve a mesma coisa, byte a
+//! byte (issues #11 e #13).
 
 mod common;
 
-use common::durable::{
-    CRASHED, Replay, Run, TempPath, crash_after_and_resume, crash_at_every_point,
-};
+use common::durable::{CRASHED, Run, TempPath, crash_after_and_resume, crash_at_every_point};
 use common::oracle::run_oracle;
+use common::snapshot::executors;
 
 const INVOICE: &str = "tests/fixtures/valid/invoice.ts";
 
-/// Uma execução sem quedas precisa imprimir o mesmo que o oráculo.
+/// Uma execução sem quedas precisa imprimir o mesmo que o oráculo, e outra que
+/// cai em todos os Pontos de suspensão, também.
 #[track_caller]
 fn assert_same_as_oracle(path: &str, function: &str, args: &str) {
     let expected = run_oracle(path, function, args).stdout;
-    let run = Run::new(&Replay::new(path), function, args)
-        .process(&[])
-        .expect_code(0);
-    assert_eq!(run.stdout, expected, "{path} {function} {args}");
-    assert_eq!(run.stderr, "", "{path} {function} {args}");
+    for (strategy, executor) in executors(path) {
+        let run = Run::new(&*executor, function, args)
+            .process(&[])
+            .expect_code(0);
+        assert_eq!(run.stdout, expected, "{strategy}: {path} {function} {args}");
+        assert_eq!(run.stderr, "", "{strategy}: {path} {function} {args}");
+        let outputs = crash_at_every_point(&*executor, function, args);
+        assert_eq!(outputs.concat(), expected, "{strategy}: quedas em {path}");
+    }
 }
 
 #[test]
@@ -164,10 +169,11 @@ const INVOICE_POINTS: usize = 7;
 #[test]
 fn queda_e_retomada_em_cada_ponto_da_fatura_imprimem_o_mesmo_que_o_oraculo() {
     let expected = run_oracle(INVOICE, "cobrar", "[42]").stdout;
-    let executor = Replay::new(INVOICE);
-    for n in 1..=INVOICE_POINTS {
-        let stdout = crash_after_and_resume(&executor, "cobrar", "[42]", n);
-        assert_eq!(stdout, expected, "queda depois do ponto {n}");
+    for (strategy, executor) in executors(INVOICE) {
+        for n in 1..=INVOICE_POINTS {
+            let stdout = crash_after_and_resume(&*executor, "cobrar", "[42]", n);
+            assert_eq!(stdout, expected, "{strategy}: queda depois do ponto {n}");
+        }
     }
 }
 
@@ -182,10 +188,12 @@ fn queda_em_todos_os_pontos_da_mesma_execucao_imprime_o_mesmo_que_o_oraculo() {
         ),
     ];
     for (path, args, points) in cases {
-        let outputs = crash_at_every_point(&Replay::new(path), "cobrar", args);
-        assert_eq!(outputs.len(), points + 1, "{path}");
         let expected = run_oracle(path, "cobrar", args).stdout;
-        assert_eq!(outputs.concat(), expected, "{path}");
+        for (strategy, executor) in executors(path) {
+            let outputs = crash_at_every_point(&*executor, "cobrar", args);
+            assert_eq!(outputs.len(), points + 1, "{strategy}: {path}");
+            assert_eq!(outputs.concat(), expected, "{strategy}: {path}");
+        }
     }
 }
 
@@ -193,12 +201,45 @@ fn queda_em_todos_os_pontos_da_mesma_execucao_imprime_o_mesmo_que_o_oraculo() {
 fn queda_antes_de_registrar_o_step_repete_o_efeito() {
     // O lembrete é o 5º ponto: ele roda, a queda vem antes do registro, e a
     // retomada não tem como saber que ele já rodou (*at-least-once*).
-    let executor = Replay::new(INVOICE);
-    let run = Run::new(&executor, "cobrar", "[42]");
-    let crashed = run.process(&["--crash-before", "5"]).expect_code(CRASHED);
-    let resumed = run.process(&[]).expect_code(0);
-
     let oracle = run_oracle(INVOICE, "cobrar", "[42]");
-    assert_eq!(crashed.stdout, oracle.console());
-    assert_eq!(resumed.stdout, oracle.stdout);
+    for (strategy, executor) in executors(INVOICE) {
+        let run = Run::new(&*executor, "cobrar", "[42]");
+        let crashed = run.process(&["--crash-before", "5"]).expect_code(CRASHED);
+        let resumed = run.process(&[]).expect_code(0);
+        assert_eq!(crashed.stdout, oracle.console(), "{strategy}");
+        assert_eq!(resumed.stdout, oracle.stdout, "{strategy}");
+    }
+}
+
+#[test]
+fn nomes_repetidos_ou_iguais_aos_do_javascript_nao_se_confundem() {
+    let source = r#"
+        function dobro(n: int): int { return n * 2; }
+        function Math(state: int): int { return state + 1; }
+        async function ler(n: int): Promise<int> { "use step"; return n + 1; }
+        async function __proto__(vars: int): Promise<int> { "use step"; return vars * 10; }
+        export async function toString(undefined: int, __proto__: int): Promise<string> {
+          "use workflow";
+          let x = 1;
+          if (undefined > 0) {
+            const x = 10;
+            const dobro = x + 5;
+            __proto__ = __proto__ + dobro;
+          }
+          if (undefined > 1) {
+            const x = "irmão";
+            NaN(x);
+          }
+          const Infinity = await ler(x);
+          x = x + dobro(Infinity);
+          const Object = await ler(__proto__);
+          await sleep(1);
+          const rt = Math(Object);
+          return "" + undefined + "," + __proto__ + "," + x + "," + Infinity + "," + rt;
+        }
+        function NaN(process: string): void { return; }
+        export async function valueOf(): Promise<int> { "use workflow"; const r = await __proto__(Math(1)); return r; }
+        "#;
+    assert_source_same_as_oracle(source, "toString", "[3, 4]");
+    assert_source_same_as_oracle(source, "valueOf", "[]");
 }

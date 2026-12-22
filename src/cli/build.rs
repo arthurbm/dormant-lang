@@ -5,7 +5,7 @@ use std::io;
 use std::path::Path;
 use std::process::ExitCode;
 
-use dormant::codegen::metadata;
+use dormant::codegen::{RUNTIME_FILE, javascript, metadata, runtime};
 use dormant::tac;
 
 struct Options<'a> {
@@ -18,16 +18,43 @@ pub fn run(args: &[String]) -> ExitCode {
     let Some(options) = parse_args(args) else {
         return super::usage_error();
     };
+    let stem = Path::new(options.source)
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy();
+    let module = format!("{stem}.js");
+    if module == RUNTIME_FILE {
+        eprintln!(
+            "{}: `{RUNTIME_FILE}` é o nome do arquivo do Runtime; dê outro nome ao programa",
+            options.source
+        );
+        return super::usage_error();
+    }
     let program = match super::load_typed_program(options.source) {
         Ok(program) => program,
         Err(code) => return code,
     };
     let tac = tac::lower(&program);
-    let mut files = vec![("metadata.json", metadata(&program, &tac).to_json())];
-    if options.emit_tac {
-        files.push(("tac", tac.to_string()));
+    let mut files = vec![
+        (module, javascript(&program, &tac)),
+        (
+            format!("{stem}.metadata.json"),
+            metadata(&program, &tac).to_json(),
+        ),
+        (RUNTIME_FILE.to_string(), runtime()),
+    ];
+    match package_json(options.out_dir) {
+        Ok(None) => {}
+        Ok(Some(contents)) => files.push(("package.json".to_string(), contents)),
+        Err(message) => {
+            eprintln!("{}: {message}", options.out_dir.display());
+            return super::usage_error();
+        }
     }
-    match write_files(&options, &files) {
+    if options.emit_tac {
+        files.push((format!("{stem}.tac"), tac.to_string()));
+    }
+    match write_files(options.out_dir, &files) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("{}: {err}", options.out_dir.display());
@@ -59,14 +86,27 @@ fn parse_args(args: &[String]) -> Option<Options<'_>> {
     })
 }
 
-/// Grava cada conteúdo em `<dir>/<nome do fonte>.<extensão>`.
-fn write_files(options: &Options, files: &[(&str, String)]) -> io::Result<()> {
-    let stem = Path::new(options.source).file_stem().unwrap_or_default();
-    std::fs::create_dir_all(options.out_dir)?;
-    for (extension, contents) in files {
-        let mut name = stem.to_os_string();
-        name.push(format!(".{extension}"));
-        std::fs::write(options.out_dir.join(name), contents)?;
+/// O `package.json` que falta em `dir` para o Node ler os `.js` de lá como
+/// módulos ESM, ou `None` se o que existe já basta. O diretório de saída pode
+/// ser o de um projeto, e o arquivo do projeto não é nosso para trocar.
+fn package_json(dir: &Path) -> Result<Option<String>, &'static str> {
+    let Ok(existing) = std::fs::read(dir.join("package.json")) else {
+        return Ok(Some("{\"type\":\"module\"}\n".to_string()));
+    };
+    let is_module = serde_json::from_slice(&existing)
+        .is_ok_and(|json: serde_json::Value| json["type"] == "module");
+    if is_module {
+        Ok(None)
+    } else {
+        Err("o package.json já existe e não tem \"type\": \"module\"")
+    }
+}
+
+/// Grava cada arquivo, dado pelo nome e pelo conteúdo, em `dir`.
+fn write_files(dir: &Path, files: &[(String, String)]) -> io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    for (name, contents) in files {
+        std::fs::write(dir.join(name), contents)?;
     }
     Ok(())
 }

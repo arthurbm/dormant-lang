@@ -145,3 +145,78 @@ fn erros_de_uso_do_build_saem_com_2_e_imprimem_o_uso() {
         assert!(!dir.exists(), "args: {args:?}");
     }
 }
+
+#[test]
+fn build_grava_o_modulo_o_runtime_e_o_package_json() {
+    let dir = out_dir("arquivos");
+    let dir_arg = dir.to_str().unwrap();
+    // A segunda vez regrava por cima da primeira.
+    for _ in 0..2 {
+        assert_success(&dormant(&["build", INVOICE, "-o", dir_arg]));
+    }
+    let mut names: Vec<_> = fs::read_dir(&dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "dormant-runtime.js",
+            "invoice.js",
+            "invoice.metadata.json",
+            "package.json"
+        ]
+    );
+    let package = fs::read_to_string(dir.join("package.json")).unwrap();
+    assert_eq!(package, "{\"type\":\"module\"}\n");
+}
+
+#[test]
+fn build_nao_apaga_um_package_json_que_ja_existia() {
+    let dir = out_dir("package");
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("package.json");
+    let build = || dormant(&["build", INVOICE, "-o", dir.to_str().unwrap()]);
+
+    // Este já faz o que o módulo gerado precisa.
+    let own = r#"{ "name": "loja", "type": "module" }"#;
+    fs::write(&path, own).unwrap();
+    assert_success(&build());
+    assert_eq!(fs::read_to_string(&path).unwrap(), own);
+    fs::remove_file(dir.join("invoice.js")).unwrap();
+
+    for own in [r#"{ "name": "loja" }"#, "{ isto não é JSON"] {
+        fs::write(&path, own).unwrap();
+        let out = build();
+        assert_eq!(out.status.code(), Some(2));
+        assert!(
+            stderr(&out).contains(r#"package.json já existe e não tem "type": "module""#),
+            "{}",
+            stderr(&out)
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), own);
+        assert!(!dir.join("invoice.js").exists());
+    }
+}
+
+#[test]
+fn fonte_com_o_nome_do_runtime_e_recusado() {
+    let dir = out_dir("colisao");
+    fs::create_dir_all(&dir).unwrap();
+    let source = dir.join("dormant-runtime.ts");
+    fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join(INVOICE), &source).unwrap();
+    let out = dormant(&[
+        "build",
+        source.to_str().unwrap(),
+        "-o",
+        dir.join("out").to_str().unwrap(),
+    ]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        stderr(&out).contains("`dormant-runtime.js` é o nome do arquivo do Runtime"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(!dir.join("out").exists());
+}

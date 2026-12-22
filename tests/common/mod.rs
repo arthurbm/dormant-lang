@@ -1,11 +1,12 @@
 //! Construtores curtos de AST para os testes escreverem a árvore esperada à
 //! mão, o acesso ao Node ([`node`]), o oráculo TypeScript ([`oracle`]) e as
-//! execuções com queda e retomada ([`durable`]).
+//! execuções com queda e retomada ([`durable`], [`snapshot`]).
 #![allow(dead_code)]
 
 pub mod durable;
 pub mod node;
 pub mod oracle;
+pub mod snapshot;
 
 use dormant::ast::{BinaryOp, Expr, UnaryOp};
 

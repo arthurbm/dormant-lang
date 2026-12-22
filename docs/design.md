@@ -235,7 +235,7 @@ flowchart LR
     s3 --> fim(["retorna"])
 ```
 
-Um esboço **ilustrativo** dessa máquina, com uma fase por estado (no estilo das *tasks* do pi-durable). Não é o formato do código gerado, que é definido na Entrega 4 (Seção 5.1 e `roadmap.md`):
+Um esboço **ilustrativo** dessa máquina, com uma fase por estado (no estilo das *tasks* do pi-durable). O código gerado tem outra forma, descrita nas Seções 5.1 e 7.6:
 
 ```js
 export const cobrar = workflow({
@@ -257,7 +257,7 @@ Em cada Ponto de suspensão (`x = await f(a)`), o Checkpoint grava tanto as vari
 
 ### 5.1 O JavaScript é gerado a partir do TAC
 
-A direção para a Entrega 4 é gerar o JavaScript **a partir do TAC otimizado, não da AST**. É o que faz um compilador de C, que gera assembly a partir da sua representação intermediária, e o que o MiniC prevê (TAC → RISC-V ou LLVM IR). O `tsc` e o Babel fazem o contrário: geram JavaScript legível direto da AST.
+O JavaScript é gerado **a partir do TAC, não da AST**. É o que faz um compilador de C, que gera assembly a partir da sua representação intermediária, e o que o MiniC prevê (TAC → RISC-V ou LLVM IR). O `tsc` e o Babel fazem o contrário: geram JavaScript legível direto da AST.
 
 | Compilador | Gera o alvo a partir de | Alvo |
 |---|---|---|
@@ -265,7 +265,7 @@ A direção para a Entrega 4 é gerar o JavaScript **a partir do TAC otimizado, 
 | `tsc`, Babel | AST | JavaScript legível |
 | **Dormant** | **TAC otimizado** | JavaScript em forma de máquina de estados |
 
-Assim, o código executado é exatamente o que as otimizações e a liveness analisaram. O obstáculo é que o TAC tem **saltos**: instruções como `ifFalse ok goto L1` ("se `ok` for falso, continue no rótulo `L1`"), e o JavaScript não tem `goto`. A saída é um laço com `switch` sobre uma variável de estado, o padrão do regenerator e do transform de geradores do `tsc`: cada rótulo do TAC vira um `case`, e cada salto vira `estado = N` seguido de `continue`. O final de `cobrar`:
+Assim, o código executado é exatamente o que as otimizações e a liveness analisaram. O obstáculo é que o TAC tem **saltos**: instruções como `ifFalse ok goto L5` ("se `ok` for falso, continue no rótulo `L5`"), e o JavaScript não tem `goto`. A saída é um laço com `switch` sobre uma variável de estado, o padrão do regenerator e do transform de geradores do `tsc`: cada rótulo do TAC vira um `case`, e cada salto vira `$state = N` seguido de `continue`. O final de `cobrar`:
 
 ```ts
 if (ok) { return "cobrado"; }
@@ -275,21 +275,25 @@ return "falhou";
 vira o TAC
 
 ```text
-    ifFalse ok goto L1
-    return "cobrado"
-L1: return "falhou"
+L3:
+  ifFalse ok goto L5 else L4
+L4:
+  return "cobrado"
+L5:
+  return "falhou"
 ```
 
 e o JavaScript
 
 ```js
 while (true) {
-  switch (estado) {
-    case 0:
-      if (!ok) { estado = 1; continue; }
-      return "cobrado";
-    case 1:
-      return "falhou";
+  switch ($state) {
+    case 3:
+      $state = $ok_4 ? 4 : 5; continue;
+    case 4:
+      return { kind: "done", result: "cobrado" };
+    case 5:
+      return { kind: "done", result: "falhou" };
   }
 }
 ```
@@ -596,6 +600,81 @@ Entre o efeito de um Step e a gravação da linha existe um intervalo. Se o proc
 
 **Erros de execução.** Divisão inteira ou resto por zero e índice fora dos limites encerram a execução com código `1`, e o log fica como estava antes do Step que falhou. O mesmo vale para a recursão sem fim: a recursão do programa vira recursão do interpretador, que por isso roda numa pilha própria e conta os nós da árvore em avaliação, parando antes que ela acabe. Um laço infinito não é detectado.
 
+### 7.6 JavaScript gerado e Runtime (Entrega 4)
+
+`dormant build invoice.ts -o out` grava quatro arquivos, e um quinto (`invoice.tac`) com `--emit-tac`:
+
+| Arquivo | Conteúdo |
+|---|---|
+| `invoice.js` | O programa: uma função por Workflow, Step e auxiliar, e o registro `$program` |
+| `dormant-runtime.js` | O Runtime, igual para todos os programas, com o codec de `runtime/value.js` embutido |
+| `package.json` | `{"type":"module"}`, para o Node ler os `.js` como módulos. Se o diretório já tem um com esse tipo, ele fica como está; se tem um de outro tipo, o comando recusa |
+| `invoice.metadata.json` | Os Stack maps e os Effect sets (Seção 7.4) |
+
+**O trampolim.** A lógica do Workflow é uma função síncrona, que não espera nada nem toca o disco. Ela roda até o próximo Ponto de suspensão e devolve um pedido. O Runtime atende o pedido e a chama de novo, no estado seguinte. Essa ida e volta se chama trampolim: a função "quica" de volta no laço que a chamou.
+
+```mermaid
+sequenceDiagram
+    participant W as Workflow compilado
+    participant R as Runtime
+    participant C as Checkpoint
+    participant S as Step
+    R->>W: estado de início, pedido = 42
+    W-->>R: step buscarValor(42), vivas: pedido
+    R->>C: grava o ponto #0 e o pedido pendente
+    R->>S: buscarValor(42)
+    S-->>R: 4200
+    R->>W: retomada do ponto #0, resultado 4200
+    W-->>R: step emitirFatura(42, 4700), vivas: nenhuma
+    R->>C: grava o ponto #1 e o pedido pendente
+```
+
+A função recebe `($state, $vars, $resumeVal)` e devolve `{ kind: "step", suspensionId, vars, name, args }`, `{ kind: "sleep", suspensionId, vars, durationMs }` ou `{ kind: "done", result }`.
+
+**Os estados.** O `case N` é o bloco `LN` do `.tac`. Depois deles vêm o estado de início, que lê os parâmetros, e um estado de retomada por Ponto de suspensão, que põe as variáveis vivas e o resultado do Step de volta nos seus lugares:
+
+```js
+case 16: // retomada do ponto #3
+  $fatura_3 = $vars.fatura;
+  $pago_4 = $resumeVal;
+  $state = 4; continue;
+```
+
+O número do estado pode mudar a cada compilação. Por isso o Checkpoint guarda o `suspensionId`, e o registro `$program` traduz um no outro. A mesma tabela tem o `stackMapHash` e os tipos das variáveis de cada ponto, e o Runtime não precisa abrir o `metadata.json`.
+
+**Nomes.** Todo nome gerado começa com `$`, que não existe em nomes do Dormant. Uma variável leva também o seu número (`$fatura_3`), porque o JavaScript gerado declara todas no mesmo escopo e o fonte pode ter dois `x` em blocos diferentes. O nome do fonte só aparece no Checkpoint.
+
+**O Checkpoint.** É um arquivo JSON, trocado inteiro a cada Ponto de suspensão:
+
+```json
+{
+  "workflow": "cobrar",
+  "suspensionId": 3,
+  "stackMapHash": "sha256:83e4…",
+  "vars": { "fatura": "fatura-42-4700" },
+  "pending": { "kind": "step", "name": "consultarPagamento", "args": ["fatura-42-4700"] }
+}
+```
+
+`pending` é o que falta fazer: um Step, um `sleep` (com o instante absoluto de acordar, `wakeAt`) ou nada (`done`, com o retorno). A ordem é sempre a mesma: gravar o pendente, executar o efeito, avançar a máquina, gravar o próximo. Se o processo morre depois do efeito e antes da próxima gravação, a retomada repete o Step. A garantia é a mesma do Replay, pelo menos uma vez. As duas estratégias diferem no momento da gravação: o log do Replay registra um Step depois que ele conclui, e o Checkpoint registra antes de ele começar.
+
+A gravação escreve num arquivo ao lado, força o conteúdo para o disco e troca o nome (`rename`). O sistema de arquivos faz a troca de uma vez, e quem abre o Checkpoint encontra o antigo ou o novo, nunca um pedaço.
+
+**Um caminho só.** Depois de gravar um Checkpoint, o Runtime continua a partir do que gravou, relido pelo mesmo código da retomada, e não do que estava na memória. Seguir em frente e retomar são assim a mesma operação.
+
+**Quando a retomada é recusada.** O arquivo pode ser de outro Workflow, de outra versão do programa, ou nem ser um Checkpoint. O Runtime confere, nesta ordem, o Workflow, a existência do ponto, o `stackMapHash`, e então cada variável e cada argumento contra os tipos declarados. Qualquer diferença encerra com código `1`, dizendo o campo, e o arquivo fica intacto. Num Checkpoint `done` não há o que retomar, e o hash não é conferido: a execução terminou, e a versão do código não importa mais.
+
+**A CLI.** O módulo gerado é também um programa, e recebe as opções de `dormant run` com `--checkpoint` no lugar de `--log`:
+
+```sh
+node out/invoice.js --fn cobrar --args '[42]' --checkpoint c.json --crash-after 3 --time-scale 1000000
+node out/invoice.js --fn cobrar --checkpoint c.json   # continua do sleep
+```
+
+Se o arquivo já existe, a execução é retomada e `--args` é ignorado. Outro módulo também pode importar `$program` e chamar `execute`, do Runtime, com o seu próprio armazenamento: um objeto com `load()` e `save(texto)`.
+
+**Erros de execução.** `idiv`, `%` e indexação passam por funções do Runtime que conferem os operandos, com as mesmas mensagens do interpretador. A recursão usa a pilha do motor JavaScript, que tem limite menor que a do interpretador: no Node, alguns milhares de chamadas aninhadas. Passar dele também é erro de execução.
+
 ## 8. Escopo da primeira versão
 
 **Fora da primeira versão:**
@@ -619,7 +698,7 @@ Entre o efeito de um Step e a gravação da linha existe um intervalo. Se o proc
 ## 9. Estratégia de testes
 
 - **Testes do parser e do verificador de tipos** (`cargo test`): programas válidos, com a AST esperada, e inválidos, com as mensagens de erro esperadas. Os programas do verificador ficam em `tests/fixtures/semantic/`, e os aceitos também passam pelo `tsc`.
-- **Testes diferenciais:** o mesmo programa executado (a) como TypeScript comum no Node (o oráculo da Seção 7.3), (b) no interpretador do Dormant e (c) compilado; as saídas devem coincidir quando não há reinícios.
+- **Testes diferenciais** (`tests/differential.rs`)**:** o mesmo programa executado (a) como TypeScript comum no Node (o oráculo da Seção 7.3), (b) no interpretador do Dormant e (c) compilado; as saídas devem coincidir, com e sem reinícios. Erros de execução ficam fora do oráculo e são comparados só entre (b) e (c).
 - **Testes de retomada:** para cada ponto de suspensão de um programa, interromper a execução naquele ponto, retomar, e verificar que a saída final é a mesma de uma execução sem interrupções, tanto no replay quanto no snapshot.
 - **Testes de compatibilidade:** pares de versões de um mesmo Workflow, com os Pontos de suspensão que o diagnóstico deve apontar como incompatíveis (ou nenhum).
 - **Testes do Effect set:** Steps em código que a propagação de constantes e a remoção de blocos inalcançáveis provam inalcançável saem do Effect set refinado; os demais permanecem.
