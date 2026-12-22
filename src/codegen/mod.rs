@@ -6,7 +6,7 @@ mod javascript;
 mod metadata;
 mod runtime;
 
-pub use javascript::javascript;
+pub use javascript::{javascript, sibling_javascript};
 pub use metadata::{
     EffectSet, Metadata, StackMap, StepSignature, SuspensionKind, WorkflowMetadata, metadata,
 };
