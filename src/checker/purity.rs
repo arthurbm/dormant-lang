@@ -14,9 +14,11 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use crate::ast::{self, BinaryOp, Else, Expr, Stmt};
+use crate::ast::{self, Else, Expr, Stmt};
 use crate::checker::expressions::is_console_log;
-use crate::typed::Purity;
+use crate::checker::names::{self, Prelude};
+use crate::operators::{INDEX_PURITY, SourceOp};
+use crate::typed::{BinaryOp, Purity};
 
 /// O que se vê no corpo de uma auxiliar, sem olhar para as que ela chama.
 struct Direct<'a> {
@@ -122,21 +124,23 @@ impl<'a> Direct<'a> {
             Expr::List(items) => items.iter().for_each(|item| self.expr(item)),
             Expr::Unary { operand, .. } => self.expr(operand),
             Expr::Binary { op, lhs, rhs } => {
-                if *op == BinaryOp::Rem {
-                    self.at_least(Purity::MayTrap);
+                if let SourceOp::Binary(op) = SourceOp::from(*op) {
+                    self.at_least(op.purity());
                 }
                 self.expr(lhs);
                 self.expr(rhs);
             }
             Expr::Index { target, index } => {
-                self.at_least(Purity::MayTrap);
+                self.at_least(INDEX_PURITY);
                 self.expr(target);
                 self.expr(index);
             }
             Expr::Member { object, .. } => self.expr(object),
             Expr::Call { callee, args } => {
                 match &**callee {
-                    Expr::Ident(name) if name == "idiv" => self.at_least(Purity::MayTrap),
+                    Expr::Ident(name) if names::prelude(name) == Some(Prelude::Idiv) => {
+                        self.at_least(BinaryOp::Idiv.purity());
+                    }
                     Expr::Ident(name) => {
                         self.calls.insert(name);
                     }

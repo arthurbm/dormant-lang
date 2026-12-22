@@ -4,7 +4,7 @@ use std::fmt;
 
 use crate::cfg::BlockId;
 use crate::tac::{Constant, Function, Instr, Local, Operand, TacProgram, TempId, Terminator};
-use crate::typed::{BinaryOp, Purity, UnaryOp, VarId};
+use crate::typed::{BinaryOp, Purity, VarId};
 use crate::value::{Value, format_value};
 
 impl fmt::Display for TacProgram {
@@ -101,11 +101,7 @@ impl Function {
         let value = match instr {
             Instr::Copy { src, .. } => self.operand(src),
             Instr::Unary { op, operand, .. } => {
-                let op = match op {
-                    UnaryOp::Not => "!",
-                    UnaryOp::Neg => "-",
-                };
-                format!("{op}{}", self.operand(operand))
+                format!("{}{}", op.symbol(), self.operand(operand))
             }
             Instr::Binary { op, lhs, rhs, .. } => {
                 let (lhs, rhs) = (self.operand(lhs), self.operand(rhs));
@@ -182,20 +178,10 @@ impl fmt::Display for Constant {
     }
 }
 
+/// O TAC separa a concatenação da soma, que no fonte têm o mesmo texto.
 fn binary_op(op: BinaryOp) -> &'static str {
     match op {
-        BinaryOp::Add => "+",
         BinaryOp::Concat => "++",
-        BinaryOp::Sub => "-",
-        BinaryOp::Mul => "*",
-        BinaryOp::Div => "/",
-        BinaryOp::Rem => "%",
-        BinaryOp::Idiv => "idiv",
-        BinaryOp::Eq => "===",
-        BinaryOp::Ne => "!==",
-        BinaryOp::Lt => "<",
-        BinaryOp::Le => "<=",
-        BinaryOp::Gt => ">",
-        BinaryOp::Ge => ">=",
+        op => op.symbol(),
     }
 }

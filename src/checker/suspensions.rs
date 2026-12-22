@@ -2,8 +2,8 @@
 //! Ponto de suspensão numerado.
 
 use crate::ast;
-use crate::checker::expressions::{WORKFLOW_CALL, is_console_log};
-use crate::checker::names::{self, Prelude};
+use crate::checker::expressions::{Callee, WORKFLOW_CALL, is_console_log};
+use crate::checker::names::Prelude;
 use crate::checker::signatures::Role;
 use crate::checker::{Checked, Checker, Reported, all};
 use crate::ty::Ty;
@@ -115,31 +115,23 @@ impl<'a> Checker<'a> {
             }
             _ => return Err(self.error("await", NOT_AWAITABLE)),
         };
-        if self.read(name)?.is_some() {
-            return Err(self.error(name, "é uma variável, e só funções podem ser chamadas"));
-        }
-        match names::prelude(name) {
-            Some(Prelude::Sleep) => {
+        let function = match self.resolve_callee(name)? {
+            Callee::Function(function) => function,
+            Callee::Prelude(Prelude::Sleep) => {
                 let mut args = self.args(name, &[Some(Ty::Int)], args)?;
                 let duration = args.remove(0);
                 return Ok(Awaited::Sleep { duration });
             }
-            Some(_) => return Err(self.error(name, NOT_AWAITABLE)),
-            None => {}
-        }
-        let functions = self.functions;
-        let Some(function) = functions.get(name) else {
-            return Err(self.undeclared(name, "função não declarada"));
+            Callee::Prelude(_) => return Err(self.error(name, NOT_AWAITABLE)),
         };
         match function.role {
             Role::Step => {}
             Role::Workflow => return Err(self.error(name, WORKFLOW_CALL)),
             Role::Helper(_) => return Err(self.error(name, NOT_AWAITABLE)),
         }
-        let params: Vec<_> = function.params.iter().map(|(_, ty)| ty.clone()).collect();
         Ok(Awaited::Step {
             name: name.clone(),
-            args: self.args(name, &params, args)?,
+            args: self.function_args(function, args)?,
             result: function.return_type.clone(),
         })
     }

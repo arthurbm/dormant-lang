@@ -15,6 +15,7 @@ mod lower;
 use std::collections::BTreeSet;
 
 use crate::cfg::{BlockId, Cfg};
+use crate::operators::INDEX_PURITY;
 use crate::ty::Ty;
 use crate::typed::{BinaryOp, Purity, Signature, SuspensionId, UnaryOp, Var, VarId};
 use crate::value::Value;
@@ -212,15 +213,9 @@ impl Instr {
     /// uma instrução [`Purity::Pure`] pode ser removida ou reaproveitada.
     pub fn effect_class(&self) -> Purity {
         match self {
-            Instr::Binary {
-                op: BinaryOp::Idiv | BinaryOp::Rem,
-                ..
-            }
-            | Instr::Index { .. } => Purity::MayTrap,
-            Instr::Copy { .. }
-            | Instr::Unary { .. }
-            | Instr::Binary { .. }
-            | Instr::ListLit { .. } => Purity::Pure,
+            Instr::Binary { op, .. } => op.purity(),
+            Instr::Index { .. } => INDEX_PURITY,
+            Instr::Copy { .. } | Instr::Unary { .. } | Instr::ListLit { .. } => Purity::Pure,
             Instr::Call { effect_class, .. } => *effect_class,
             Instr::Log { .. } => Purity::Impure,
         }

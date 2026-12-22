@@ -20,7 +20,7 @@ use crate::cfg::{BlockId, Cfg};
 use crate::codegen::RUNTIME_FILE;
 use crate::codegen::metadata::{SuspensionPoint, suspension_points};
 use crate::tac::{Function, Instr, Local, Operand, TacProgram, TempId, Terminator};
-use crate::typed::{BinaryOp, Signature, StepBody, SuspensionId, TypedProgram, UnaryOp, VarId};
+use crate::typed::{BinaryOp, Purity, Signature, StepBody, SuspensionId, TypedProgram, VarId};
 use crate::value::{Value, format_value};
 
 /// Gera o módulo de um programa.
@@ -317,26 +317,36 @@ fn registry<'a>(
     out.close("},");
     out.open("steps: {");
     for Function { signature, .. } in steps {
-        let run = function_name(&signature.name);
-        out.line(&step_entry(signature, &run, ""));
+        out.line(&step_entry(signature, StepOrigin::Local));
     }
     for signature in external_steps {
-        // O Runtime só confere o retorno do que não passou pelo verificador.
-        let run = format!("$user.{}", signature.name);
-        out.line(&step_entry(signature, &run, ", external: true"));
+        out.line(&step_entry(signature, StepOrigin::External));
     }
     out.close("},");
     out.close("};");
 }
 
-/// Um Step no registro. `run` é a expressão da função que o executa.
-fn step_entry(signature: &Signature, run: &str, extra: &str) -> String {
+/// De onde vem a função que executa um Step.
+enum StepOrigin {
+    /// Compilada para este módulo.
+    Local,
+    /// Exportada pelo módulo do usuário, que o `tsc` compilou.
+    External,
+}
+
+/// Um Step no registro.
+fn step_entry(signature: &Signature, origin: StepOrigin) -> String {
+    let (run, mark) = match origin {
+        StepOrigin::Local => (function_name(&signature.name), ""),
+        // O Runtime só confere o retorno do que não passou pelo verificador.
+        StepOrigin::External => (format!("$user.{}", signature.name), ", external: true"),
+    };
     let params = signature
         .params
         .iter()
         .map(|param| string(&param.ty.to_string()));
     format!(
-        "{}: {{ run: {run}, params: [{}], returnType: {}{extra} }},",
+        "{}: {{ run: {run}, params: [{}], returnType: {}{mark} }},",
         key(&signature.name),
         join(params),
         string(&signature.return_type.to_string())
@@ -402,16 +412,15 @@ fn instruction(function: &Function, instr: &Instr) -> String {
         Instr::Copy { src, .. } => operand(src),
         Instr::Unary {
             op, operand: value, ..
-        } => match op {
-            UnaryOp::Not => format!("!{}", operand(value)),
-            UnaryOp::Neg => format!("-{}", operand(value)),
-        },
+        } => format!("{}{}", op.symbol(), operand(value)),
         Instr::Binary { op, lhs, rhs, .. } => {
             let (lhs, rhs) = (operand(lhs), operand(rhs));
             match op {
                 BinaryOp::Idiv => format!("$rt.checkedIdiv({lhs}, {rhs}, {caller})"),
                 BinaryOp::Rem => format!("$rt.checkedRem({lhs}, {rhs}, {caller})"),
-                _ => format!("{lhs} {} {rhs}", binary_op(*op)),
+                // Os que não falham o JavaScript já executa como o Dormant define.
+                _ if op.purity() == Purity::Pure => format!("{lhs} {} {rhs}", op.symbol()),
+                _ => unreachable!("{op:?} pode falhar e precisa passar pelo Runtime"),
             }
         }
         Instr::ListLit { elements, .. } => format!("[{}]", operands(function, elements)),
@@ -428,27 +437,6 @@ fn instruction(function: &Function, instr: &Instr) -> String {
     match instr.dst() {
         Some(dst) => format!("{} = {value};", local(function, dst)),
         None => format!("{value};"),
-    }
-}
-
-/// Os operadores que o JavaScript já executa como o Dormant define.
-///
-/// # Panics
-///
-/// Em `Idiv` e `Rem`, que precisam de uma conferência.
-fn binary_op(op: BinaryOp) -> &'static str {
-    match op {
-        BinaryOp::Add | BinaryOp::Concat => "+",
-        BinaryOp::Sub => "-",
-        BinaryOp::Mul => "*",
-        BinaryOp::Div => "/",
-        BinaryOp::Eq => "===",
-        BinaryOp::Ne => "!==",
-        BinaryOp::Lt => "<",
-        BinaryOp::Le => "<=",
-        BinaryOp::Gt => ">",
-        BinaryOp::Ge => ">=",
-        BinaryOp::Rem | BinaryOp::Idiv => unreachable!("{op:?} passa pelo Runtime"),
     }
 }
 
