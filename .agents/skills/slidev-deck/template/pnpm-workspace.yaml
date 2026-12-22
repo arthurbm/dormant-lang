@@ -1,0 +1,5 @@
+# pnpm 11 blocks install scripts it has not been told to trust, and then
+# refuses every `pnpm run` until the choice is made. Playwright's needs to run
+# to download the browser that `slidev export` and the measurement use.
+allowBuilds:
+  playwright-chromium: true

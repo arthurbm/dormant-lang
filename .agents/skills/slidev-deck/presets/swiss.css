@@ -1,0 +1,45 @@
+/*
+  The Swiss Preset: pure white, near-black
+  text, one signal red, heavy grotesque titles set tight, everything aligned
+  left with space around it. The look of an International Style poster: the
+  type carries the slide, and the red marks the one thing that matters.
+
+  Suits: in a room with the lights on, on a call, read alone.
+
+  Fonts: installed with the Presentation from the packages imported below,
+  so they load with no connection on the day.
+*/
+@import '@fontsource-variable/inter';
+@import '@fontsource-variable/inter-tight';
+@import '@fontsource-variable/jetbrains-mono';
+
+:root {
+  /* The slide */
+  --color-background: #ffffff;
+  --background-pattern: none;
+  --color-text: #0d0d0d;
+  --color-text-muted: #5a5a5a;
+  --color-accent: #e2001a;
+  --color-rule: #0d0d0d;
+
+  /* Code blocks and inline code */
+  --color-code-background: #f2f2f2;
+  --color-code-text: #0d0d0d;
+  --color-code-comment: #5a5a5a;
+  --color-code-keyword: #c20016;
+  --color-code-string: #1c5d3a;
+  --color-code-number: #c20016;
+  --color-code-function: #0d0d0d;
+
+  /* Fonts */
+  --font-text: 'Inter Variable', 'Helvetica Neue', Arial, sans-serif;
+  --font-title: 'Inter Tight Variable', 'Helvetica Neue', Arial, sans-serif;
+  --font-code: 'JetBrains Mono Variable', ui-monospace, monospace;
+  --font-text-weight: 400;
+  --font-title-weight: 800;
+  --font-title-tracking: -0.02em;
+
+  /* Figures drawn on a slide */
+  --figure-stroke-width: 3px;
+  --figure-stroke-filter: none;
+}

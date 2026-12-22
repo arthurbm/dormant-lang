@@ -1,0 +1,45 @@
+/*
+  The Whiteboard Preset: a white board,
+  marker black for text, marker blue for the one emphasis, and figures drawn
+  with a thick, slightly irregular marker stroke, while the text stays in a
+  clean sans made for legibility. The look of a lecture worked out on a board.
+
+  Suits: in a room with the lights on, on a call, read alone.
+
+  Fonts: installed with the Presentation from the packages imported below,
+  so they load with no connection on the day. The marker stroke is an SVG
+  filter written into the token itself, so it needs nothing else.
+*/
+@import '@fontsource-variable/atkinson-hyperlegible-next';
+@import '@fontsource-variable/atkinson-hyperlegible-mono';
+
+:root {
+  /* The slide */
+  --color-background: #fdfdfe;
+  --background-pattern: none;
+  --color-text: #1b1c20;
+  --color-text-muted: #565961;
+  --color-accent: #1f4fd1;
+  --color-rule: #c9ccd3;
+
+  /* Code blocks and inline code */
+  --color-code-background: #f1f3f6;
+  --color-code-text: #1b1c20;
+  --color-code-comment: #5f636b;
+  --color-code-keyword: #1f4fd1;
+  --color-code-string: #0f7a3d;
+  --color-code-number: #b3261e;
+  --color-code-function: #1b1c20;
+
+  /* Fonts */
+  --font-text: 'Atkinson Hyperlegible Next Variable', system-ui, sans-serif;
+  --font-title: var(--font-text);
+  --font-code: 'Atkinson Hyperlegible Mono Variable', ui-monospace, monospace;
+  --font-text-weight: 400;
+  --font-title-weight: 700;
+  --font-title-tracking: -0.01em;
+
+  /* Figures drawn on a slide */
+  --figure-stroke-width: 3.5px;
+  --figure-stroke-filter: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='marker' filterUnits='userSpaceOnUse' x='-5000' y='-5000' width='10000' height='10000'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.035' numOctaves='2' seed='7'/%3E%3CfeDisplacementMap in='SourceGraphic' scale='4'/%3E%3C/filter%3E%3C/svg%3E#marker");
+}

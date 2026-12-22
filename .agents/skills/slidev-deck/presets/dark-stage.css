@@ -1,0 +1,45 @@
+/*
+  The dark stage Preset: near-black, warm white text, one amber accent, Geist
+  for text and titles, Geist Mono for code. A dark slide lets a full-bleed
+  photograph or figure carry the room, and does not glare in the dark.
+
+  Suits: in a room with the lights down, such as a stage or an auditorium.
+  Not a lit room, a call or a Presentation read alone: there, dark text on a
+  light slide reads better.
+
+  Fonts: installed with the Presentation from the packages imported below,
+  so they load with no connection on the day.
+*/
+@import '@fontsource-variable/geist';
+@import '@fontsource-variable/geist-mono';
+
+:root {
+  /* The slide */
+  --color-background: #121316;
+  --background-pattern: none;
+  --color-text: #f1f0ec;
+  --color-text-muted: #a2a4aa;
+  --color-accent: #ffb224;
+  --color-rule: #34363d;
+
+  /* Code blocks and inline code */
+  --color-code-background: #1c1e23;
+  --color-code-text: #e8e8e6;
+  --color-code-comment: #9a9ca3;
+  --color-code-keyword: #ffb224;
+  --color-code-string: #a8d08d;
+  --color-code-number: #8fc8ff;
+  --color-code-function: #e8e8e6;
+
+  /* Fonts */
+  --font-text: 'Geist Variable', system-ui, sans-serif;
+  --font-title: var(--font-text);
+  --font-code: 'Geist Mono Variable', ui-monospace, monospace;
+  --font-text-weight: 400;
+  --font-title-weight: 600;
+  --font-title-tracking: -0.02em;
+
+  /* Figures drawn on a slide */
+  --figure-stroke-width: 2px;
+  --figure-stroke-filter: none;
+}

@@ -1,0 +1,45 @@
+/*
+  The Drafting board Preset: a cool white
+  sheet under a faint blue grid, navy ink, one orange accent, condensed
+  technical lettering for titles, and thin strokes in figures. The look of an
+  engineering drawing: precise, quiet, made to be measured.
+
+  Suits: in a room with the lights on, on a call, read alone.
+
+  Fonts: installed with the Presentation from the packages imported below,
+  so they load with no connection on the day.
+*/
+@import '@fontsource-variable/ibm-plex-sans';
+@import '@fontsource/ibm-plex-sans-condensed/600.css';
+@import '@fontsource/ibm-plex-mono/400.css';
+
+:root {
+  /* The slide */
+  --color-background: #f4f7fb;
+  --background-pattern: repeating-linear-gradient(0deg, rgb(19 42 79 / 0.07) 0 1px, transparent 1px 28px), repeating-linear-gradient(90deg, rgb(19 42 79 / 0.07) 0 1px, transparent 1px 28px);
+  --color-text: #132a4f;
+  --color-text-muted: #4b5f7e;
+  --color-accent: #c44200;
+  --color-rule: #8a9bb5;
+
+  /* Code blocks and inline code */
+  --color-code-background: #e6ecf5;
+  --color-code-text: #132a4f;
+  --color-code-comment: #4b5f7e;
+  --color-code-keyword: #1f4e9c;
+  --color-code-string: #a33a00;
+  --color-code-number: #6a3fa0;
+  --color-code-function: #132a4f;
+
+  /* Fonts */
+  --font-text: 'IBM Plex Sans Variable', 'Helvetica Neue', Arial, sans-serif;
+  --font-title: 'IBM Plex Sans Condensed', 'Arial Narrow', sans-serif;
+  --font-code: 'IBM Plex Mono', ui-monospace, monospace;
+  --font-text-weight: 400;
+  --font-title-weight: 600;
+  --font-title-tracking: 0;
+
+  /* Figures drawn on a slide */
+  --figure-stroke-width: 1.25px;
+  --figure-stroke-filter: none;
+}

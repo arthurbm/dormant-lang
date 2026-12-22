@@ -1,0 +1,20 @@
+# The hosting example: what stays out of the upload. The host installs and
+# builds from the rest, and serves only dist/. See DELIVERY.md in the skill.
+
+# Rebuilt on the host.
+node_modules
+dist
+
+# The backup PDF and other exports, and the PDF `slidev export` leaves at the root.
+exports
+/*.pdf
+
+# Extracts used to write the slides.
+sources
+
+# Review material: screenshots, measurement reports, fact check, rehearsal guide.
+review
+
+# The agreement this Presentation is built on, and local secrets.
+PRESENTATION.md
+.env*

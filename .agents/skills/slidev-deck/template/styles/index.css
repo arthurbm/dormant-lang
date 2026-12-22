@@ -1,0 +1,208 @@
+/*
+  The structure every Presentation made from this template shares.
+  Colours, fonts and figure strokes come from the tokens in tokens.css (the
+  Preset); nothing here names one, so changing the look is a one-file edit.
+  Sizes are in px on the 980 px canvas, where the font floors are measured.
+
+  The scale and spacing follow Slidev's official apple-basic theme (padding,
+  heading steps, block margins), raised so main text starts at the 24 px
+  floor, and without its three leaks: third-level headings stay in case and
+  at full opacity, table cells keep light padding, and the paragraph under a
+  title is not pulled up into it.
+*/
+@import './tokens.css';
+
+:root {
+  --size-text: 24px;
+  --size-small: 18px;
+  --size-subtitle: 30px;
+  --size-title: 40px;
+  --size-cover-title: 56px;
+
+  --space-block: 16px;
+  --space-section: 40px;
+
+  --slidev-theme-primary: var(--color-accent);
+  --slidev-code-background: var(--color-code-background);
+  --slidev-code-foreground: var(--color-code-text);
+  --slidev-code-font-family: var(--font-code);
+  --slidev-code-font-size: var(--size-small);
+  --slidev-code-line-height: 1.45;
+  --slidev-code-padding: 12px 16px;
+
+  /* The components and layouts in components/ and layouts/ read none of the
+     tokens above: each takes its colours from the text around it and offers
+     optional variables, which the template sets here from the tokens. */
+  --slide-footer-color: var(--color-text-muted);
+  --slide-footer-opacity: 1;
+  --slide-cover-title-size: var(--size-cover-title);
+  --slide-cover-detail-color: var(--color-text-muted);
+  --slide-cover-detail-opacity: 1;
+  --slide-section-number-color: var(--color-text-muted);
+  --slide-section-number-opacity: 1;
+  --section-trail-color: var(--color-text-muted);
+  --section-trail-opacity: 1;
+  --figure-caption-color: var(--color-text-muted);
+  --figure-caption-opacity: 1;
+}
+
+/* The background belongs to the whole page, so the footer, which Slidev puts
+   beside the layout and not inside it, sits on it too. */
+.slidev-page {
+  background-color: var(--color-background);
+  color: var(--color-text);
+  font-family: var(--font-text);
+}
+
+/* A Preset's pattern sits behind everything as its own layer, so text keeps
+   one background colour to be measured against. */
+.slidev-page::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background-image: var(--background-pattern);
+  pointer-events: none;
+}
+
+.slidev-layout {
+  box-sizing: border-box;
+  height: 100%;
+  color: var(--color-text);
+  font-family: var(--font-text);
+  font-weight: var(--font-text-weight);
+  font-size: var(--size-text);
+  line-height: 1.4;
+  padding: 40px 56px 64px;
+}
+
+.slidev-layout > :first-child {
+  margin-top: 0;
+}
+
+.slidev-layout h1,
+.slidev-layout h2 {
+  font-family: var(--font-title);
+  font-weight: var(--font-title-weight);
+  letter-spacing: var(--font-title-tracking);
+  text-wrap: balance;
+}
+
+.slidev-layout h1 {
+  font-size: var(--size-title);
+  line-height: 1.15;
+  margin: 0 0 24px;
+}
+
+.slidev-layout h2 {
+  font-size: var(--size-subtitle);
+  line-height: 1.2;
+  margin: 0 0 var(--space-block);
+}
+
+.slidev-layout h3 {
+  font-size: var(--size-text);
+  font-weight: 600;
+  line-height: 1.3;
+  margin: 24px 0 8px;
+}
+
+.slidev-layout :is(p, ul, ol, table, blockquote) + h2 {
+  margin-top: var(--space-section);
+}
+
+.slidev-layout p {
+  margin: var(--space-block) 0;
+}
+
+.slidev-layout :is(ul, ol) {
+  margin: var(--space-block) 0;
+  padding-left: 1.1em;
+}
+
+.slidev-layout ul {
+  list-style: disc;
+}
+
+.slidev-layout ol {
+  list-style: decimal;
+}
+
+.slidev-layout li {
+  padding-left: 0.2em;
+  margin: 8px 0;
+}
+
+.slidev-layout li::marker {
+  color: var(--color-text-muted);
+}
+
+/* A pair inside one block. Code can shrink to its column. */
+.slidev-layout .slide-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-block);
+}
+
+.slidev-layout .slide-emphasis,
+.slidev-layout strong {
+  font-weight: 650;
+  color: var(--color-accent);
+}
+
+.slidev-layout a {
+  color: var(--color-accent);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.15em;
+}
+
+.slidev-layout blockquote {
+  margin: var(--space-block) 0;
+  padding-left: 24px;
+  border-left: 3px solid var(--color-accent);
+}
+
+.slidev-layout table {
+  border-collapse: collapse;
+  margin: var(--space-block) 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.slidev-layout :is(th, td) {
+  padding: 6px 32px 6px 0;
+  text-align: left;
+  border-bottom: 1px solid var(--color-rule);
+}
+
+.slidev-layout th {
+  font-weight: 600;
+  border-bottom-color: var(--color-text);
+}
+
+.slidev-layout hr {
+  border: 0;
+  border-top: 1px solid var(--color-rule);
+  margin: var(--space-section) 0;
+}
+
+/* Slidev sets inline code to weight 300 under every theme; a web font that
+   lacks that weight then falls to something thinner still. */
+.slidev-layout :not(pre) > code {
+  font-family: var(--font-code);
+  font-weight: inherit;
+  color: var(--color-code-text);
+}
+
+/* Reduced motion, which Slidev does not handle on its own: slide transitions
+   end at once, and a reveal by click fades in place instead of moving. Every
+   step still happens. Components that move check the same preference. */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --slidev-transition-duration: 0s;
+  }
+
+  .slidev-vclick-target {
+    transition: opacity 150ms ease-out !important;
+  }
+}

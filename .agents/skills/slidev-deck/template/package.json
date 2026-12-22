@@ -1,0 +1,18 @@
+{
+  "name": "presentation",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "slidev",
+    "build": "slidev build --without-notes",
+    "export": "slidev export --output exports/presentation.pdf",
+    "measure": "node scripts/measure.mjs"
+  },
+  "dependencies": {
+    "@slidev/cli": "^53.2.1",
+    "vue": "^3.5.33"
+  },
+  "devDependencies": {
+    "playwright-chromium": "^1.65.2"
+  }
+}
