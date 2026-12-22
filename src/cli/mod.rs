@@ -25,6 +25,7 @@ uso: dormant parse <arquivo>
      dormant run <arquivo.ts> --fn <nome> --log <arquivo.jsonl> [--args '<json>']
                  [--time-scale <fator>] [--crash-after <n> | --crash-before <n>]
      dormant build <arquivo.ts> -o <dir> [--emit-tac]
+     dormant build --islands <arquivo.ts> -o <dir> [--emit-tac]
      dormant compat <antigo.metadata.json> <novo.metadata.json>";
 
 /// Código de saída para erro no programa: de sintaxe ou de semântica.

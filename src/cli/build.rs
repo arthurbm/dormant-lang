@@ -1,17 +1,21 @@
-//! `dormant build <arquivo.ts> -o <dir> [--emit-tac]`: compila o programa, com
-//! otimizações, e grava os resultados em `<dir>`.
+//! `dormant build [--islands] <arquivo.ts> -o <dir> [--emit-tac]`: compila o
+//! programa, com otimizações, e grava os resultados em `<dir>`.
+//!
+//! Com `--islands`, `<dir>/<arquivo>.js` é do `tsc`, e o módulo gerado vai ao
+//! lado, em `<dir>/<arquivo>.dormant.js`.
 
 use std::io;
 use std::path::Path;
 use std::process::ExitCode;
 
-use dormant::codegen::{RUNTIME_FILE, javascript, metadata, runtime};
+use dormant::codegen::{RUNTIME_FILE, javascript, metadata, runtime, sibling_javascript};
 use dormant::{opt, tac};
 
 struct Options<'a> {
     source: &'a str,
     out_dir: &'a Path,
     emit_tac: bool,
+    islands: bool,
 }
 
 pub fn run(args: &[String]) -> ExitCode {
@@ -30,14 +34,25 @@ pub fn run(args: &[String]) -> ExitCode {
         );
         return super::usage_error();
     }
-    let program = match super::load_typed_program(options.source) {
+    let load = if options.islands {
+        super::load_typed_islands
+    } else {
+        super::load_typed_program
+    };
+    let program = match load(options.source) {
         Ok(program) => program,
         Err(code) => return code,
     };
     let mut tac = tac::lower(&program);
     opt::optimize(&mut tac);
+    let module = if options.islands {
+        let javascript = sibling_javascript(&program, &tac, &module);
+        (format!("{stem}.dormant.js"), javascript)
+    } else {
+        (module, javascript(&program, &tac))
+    };
     let mut files = vec![
-        (module, javascript(&program, &tac)),
+        module,
         (
             format!("{stem}.metadata.json"),
             metadata(&program, &tac).to_json(),
@@ -77,6 +92,7 @@ fn parse_args(args: &[String]) -> Option<Options<'_>> {
     let mut source = None;
     let mut out_dir = None;
     let mut emit_tac = false;
+    let mut islands = false;
     let mut args = args.iter().map(String::as_str);
     while let Some(arg) = args.next() {
         match arg {
@@ -84,6 +100,7 @@ fn parse_args(args: &[String]) -> Option<Options<'_>> {
                 out_dir = Some(args.next().filter(|dir| !dir.starts_with('-'))?);
             }
             "--emit-tac" => emit_tac = true,
+            "--islands" => islands = true,
             _ if arg.starts_with('-') || source.is_some() => return None,
             _ => source = Some(arg),
         }
@@ -92,6 +109,7 @@ fn parse_args(args: &[String]) -> Option<Options<'_>> {
         source: source?,
         out_dir: Path::new(out_dir?),
         emit_tac,
+        islands,
     })
 }
 

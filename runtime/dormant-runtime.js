@@ -11,6 +11,7 @@ import { decode, decodeAny, encode, formatLog, formatValue, idiv } from "./value
 import * as fs from "node:fs";
 import { basename, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { inspect } from "node:util";
 
 // ---------------------------------------------------------------------------
 // As operações que o código gerado não faz sozinho.
@@ -88,6 +89,7 @@ export async function execute(
 ) {
   const workflow = ownValue(program.workflows, name);
   if (workflow === undefined) throw new UsageError(`não há um Workflow \`${name}\``);
+  requireSteps(program.steps);
 
   let reached = 0;
   const crashIf = (when) => {
@@ -133,14 +135,88 @@ function advance(workflow, state, vars, result) {
   return withoutOverflow(() => workflow.run(state, vars, result));
 }
 
-async function runStep(step, { name, args }) {
+// Um Step externo vem do módulo que o `tsc` gera, que pode ser mais antigo que
+// este. Melhor saber antes de causar o primeiro efeito.
+function requireSteps(steps) {
+  for (const [name, { run }] of Object.entries(steps)) {
+    if (typeof run === "function") continue;
+    throw new Error(
+      `o módulo do \`tsc\` não exporta o Step \`${name}\`; compile o fonte de novo com o \`tsc\``,
+    );
+  }
+}
+
+async function runStep({ run, returnType, external = false }, { name, args }) {
+  let result;
   try {
-    return await withoutOverflow(() => step.run(...args));
+    // Os argumentos saíram do texto do Checkpoint agora mesmo. O Step pode
+    // alterar as listas que recebe: ninguém mais as tem.
+    result = await withoutOverflow(() => run(...args));
   } catch (err) {
     if (err instanceof RuntimeError) throw err;
     // Só um Step escrito fora do Dormant lança outra coisa.
-    throw new Error(`o Step \`${name}\` lançou um erro: ${err?.stack ?? err}`, { cause: err });
+    throw new Error(`o Step \`${name}\` lançou um erro: ${describeThrown(err)}`, { cause: err });
   }
+  if (!external) return result;
+  try {
+    return adopt(result, returnType, "");
+  } catch (err) {
+    throw new Error(
+      `o Step \`${name}\` devolveu um valor fora do tipo declarado, \`${returnType}\`: ${err.message}`,
+    );
+  }
+}
+
+// O JavaScript deixa lançar qualquer valor, e não só erros.
+function describeThrown(thrown) {
+  if (typeof thrown?.stack === "string") return thrown.stack;
+  return typeof thrown === "string" ? thrown : show(thrown);
+}
+
+// Confere que um valor vindo de fora do Dormant é do tipo `type` e o copia.
+// O `tsc` já conferiu o Step, mas para ele `int` é `number`, e um `as any`
+// deixa passar tudo. A cópia separa o Workflow das listas que o Step ainda
+// pode alterar.
+//
+// É mais estrito que o `decode`: um `int` calculado pelo Dormant pode chegar a
+// `NaN`, como em JavaScript, mas aqui `NaN` é quase sempre um engano do Step.
+function adopt(value, type, path) {
+  if (type.endsWith("[]") && Array.isArray(value)) {
+    const element = type.slice(0, -2);
+    // O `from` visita também os buracos de `[1, , 2]`, que o `map` pula.
+    return Array.from(value, (item, index) => adopt(item, element, `${path}[${index}]`));
+  }
+  switch (type) {
+    case "int":
+      if (Number.isInteger(value)) return value;
+      break;
+    case "float":
+      if (typeof value === "number") return value;
+      break;
+    case "boolean":
+      if (typeof value === "boolean") return value;
+      break;
+    case "string":
+      if (typeof value === "string" && value.isWellFormed()) return value;
+      break;
+    case "void":
+      // Em TypeScript, `void` não promete `undefined`: diz que quem chama não
+      // deve usar o valor.
+      return undefined;
+  }
+  const where = path === "" ? "" : `em ${path}: `;
+  throw new TypeError(`${where}esperava ${type}, veio ${show(value)}`);
+}
+
+// Um valor qualquer em pouco texto, sem executar código dele.
+function show(value) {
+  return inspect(value, {
+    depth: 1,
+    breakLength: Infinity,
+    customInspect: false,
+    maxArrayLength: 5,
+    maxStringLength: 100,
+  });
 }
 
 // A recursão do programa usa a pilha do motor. O erro de estouro não diz a

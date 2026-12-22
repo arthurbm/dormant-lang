@@ -12,18 +12,32 @@ pub struct Snapshot {
     dir: TempDir,
     /// O nome dos arquivos gerados, sem extensão.
     stem: String,
+    /// O que vem entre `stem` e `.js` no nome do módulo.
+    suffix: &'static str,
 }
 
 impl Snapshot {
     /// Compila `source`, que é relativo à raiz do repositório, ou absoluto.
     #[track_caller]
     pub fn build(source: impl AsRef<Path>) -> Snapshot {
-        let source = source.as_ref();
+        Snapshot::build_with(source.as_ref(), &[], "")
+    }
+
+    /// Compila um arquivo misto com `--islands`. Falta pôr em
+    /// [`Snapshot::dir`] o módulo que o `tsc` geraria.
+    #[track_caller]
+    pub fn build_islands(source: impl AsRef<Path>) -> Snapshot {
+        Snapshot::build_with(source.as_ref(), &["--islands"], ".dormant")
+    }
+
+    #[track_caller]
+    fn build_with(source: &Path, flags: &[&str], suffix: &'static str) -> Snapshot {
         let dir = TempDir::new("build");
         let out = Finished::of(
             Command::new(env!("CARGO_BIN_EXE_dormant"))
                 .current_dir(env!("CARGO_MANIFEST_DIR"))
                 .arg("build")
+                .args(flags)
                 .arg(source)
                 .arg("-o")
                 .arg(&dir.0),
@@ -31,7 +45,7 @@ impl Snapshot {
         .expect_code(0);
         assert_eq!((out.stdout.as_str(), out.stderr.as_str()), ("", ""));
         let stem = source.file_stem().unwrap().to_str().unwrap().to_string();
-        Snapshot { dir, stem }
+        Snapshot { dir, stem, suffix }
     }
 
     /// Compila um programa escrito no teste.
@@ -46,7 +60,7 @@ impl Snapshot {
 
     /// O JavaScript gerado.
     pub fn module(&self) -> PathBuf {
-        self.dir.0.join(format!("{}.js", self.stem))
+        self.dir.0.join(format!("{}{}.js", self.stem, self.suffix))
     }
 
     /// O arquivo com os Stack maps e os Effect sets.

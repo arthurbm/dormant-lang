@@ -20,7 +20,7 @@ use crate::cfg::{BlockId, Cfg};
 use crate::codegen::RUNTIME_FILE;
 use crate::codegen::metadata::{SuspensionPoint, suspension_points};
 use crate::tac::{Function, Instr, Local, Operand, TacProgram, TempId, Terminator};
-use crate::typed::{BinaryOp, Signature, SuspensionId, TypedProgram, UnaryOp, VarId};
+use crate::typed::{BinaryOp, Signature, StepBody, SuspensionId, TypedProgram, UnaryOp, VarId};
 use crate::value::{Value, format_value};
 
 /// Gera o módulo de um programa.
@@ -32,9 +32,24 @@ use crate::value::{Value, format_value};
 /// O TAC pode ter passado por otimizações. Só entram no registro os Steps que
 /// têm corpo no TAC.
 pub fn javascript(program: &TypedProgram, tac: &TacProgram) -> String {
+    module(program, tac, None)
+}
+
+/// Gera o módulo irmão de um programa com Steps externos (modo `--islands`).
+///
+/// É como [`javascript`], mas os Steps externos são importados de
+/// `user_module`, o arquivo em que o `tsc` os compila, no mesmo diretório.
+pub fn sibling_javascript(program: &TypedProgram, tac: &TacProgram, user_module: &str) -> String {
+    module(program, tac, Some(user_module))
+}
+
+fn module(program: &TypedProgram, tac: &TacProgram, user_module: Option<&str>) -> String {
     let mut out = Writer::default();
     out.line("// Gerado por `dormant build`. Não edite: mude o fonte e compile de novo.");
     out.line(&format!("import * as $rt from \"./{RUNTIME_FILE}\";"));
+    if let Some(file) = user_module {
+        out.line(&format!("import * as $user from {};", specifier(file)));
+    }
     for function in tac.helpers.iter().chain(&tac.steps) {
         out.line("");
         plain_function(&mut out, function);
@@ -49,7 +64,12 @@ pub fn javascript(program: &TypedProgram, tac: &TacProgram) -> String {
         machine.function(&mut out);
     }
     out.line("");
-    registry(&mut out, &machines, &tac.steps);
+    let external_steps = program
+        .steps
+        .iter()
+        .filter(|step| step.body == StepBody::External)
+        .map(|step| &step.signature);
+    registry(&mut out, &machines, &tac.steps, external_steps);
     out.line("");
     out.open("if ($rt.isEntryPoint(import.meta.url)) {");
     out.line("await $rt.main($program, import.meta.url);");
@@ -256,7 +276,12 @@ impl<'a> Machine<'a> {
 }
 
 /// `$program`: tudo o que o Runtime precisa saber do módulo.
-fn registry(out: &mut Writer, machines: &[Machine], steps: &[Function]) {
+fn registry<'a>(
+    out: &mut Writer,
+    machines: &[Machine],
+    steps: &[Function],
+    external_steps: impl Iterator<Item = &'a Signature>,
+) {
     out.open("export const $program = {");
     out.open("workflows: {");
     for machine in machines {
@@ -291,22 +316,47 @@ fn registry(out: &mut Writer, machines: &[Machine], steps: &[Function]) {
     }
     out.close("},");
     out.open("steps: {");
-    for step in steps {
-        let signature = &step.signature;
-        let params = signature
-            .params
-            .iter()
-            .map(|param| string(&param.ty.to_string()));
-        out.line(&format!(
-            "{}: {{ run: {}, params: [{}], returnType: {} }},",
-            key(&signature.name),
-            function_name(&signature.name),
-            join(params),
-            string(&signature.return_type.to_string())
-        ));
+    for Function { signature, .. } in steps {
+        let run = function_name(&signature.name);
+        out.line(&step_entry(signature, &run, ""));
+    }
+    for signature in external_steps {
+        // O Runtime só confere o retorno do que não passou pelo verificador.
+        let run = format!("$user.{}", signature.name);
+        out.line(&step_entry(signature, &run, ", external: true"));
     }
     out.close("},");
     out.close("};");
+}
+
+/// Um Step no registro. `run` é a expressão da função que o executa.
+fn step_entry(signature: &Signature, run: &str, extra: &str) -> String {
+    let params = signature
+        .params
+        .iter()
+        .map(|param| string(&param.ty.to_string()));
+    format!(
+        "{}: {{ run: {run}, params: [{}], returnType: {}{extra} }},",
+        key(&signature.name),
+        join(params),
+        string(&signature.return_type.to_string())
+    )
+}
+
+/// O texto que importa `file`, do mesmo diretório. O motor o lê como URL, em
+/// que `#` e `?` encerram o caminho, `%` abre um escape e os caracteres de
+/// controle somem.
+fn specifier(file: &str) -> String {
+    let mut path = "./".to_string();
+    for c in file.chars() {
+        match c {
+            '#' | '?' | '%' | '\0'..='\x1f' => {
+                path.push_str(&format!("%{:02X}", u32::from(c)));
+            }
+            c => path.push(c),
+        }
+    }
+    string(&path)
 }
 
 fn open_switch(out: &mut Writer) {
