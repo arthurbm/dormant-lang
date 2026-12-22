@@ -236,6 +236,7 @@ fn o_censo_recusa_diretiva_fora_de_funcao_de_topo() {
             "export const f = async () => { «DIR; return 1; };",
             "export const f = async function g() { «DIR; };",
             "export const f =\n  async function g() { «DIR; };",
+            "export const f = () =>\n  async function g() { «DIR; };",
             "class A { async f(): Promise<int> { «DIR; return 1; } }",
             "export const o = { async f() { «DIR } };",
             "export async function fora() { async function dentro() { «DIR; } }",

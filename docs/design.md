@@ -385,7 +385,7 @@ flowchart TB
 
   O custo é aprender Rust junto com os conceitos de compiladores, e ter duas linguagens no projeto: o compilador em Rust; o Runtime e o harness dos testes em JavaScript.
 - **Parser:** um **parser combinator** é uma função pequena que reconhece um pedaço da entrada (um número, uma palavra-chave) e se combina com outras em parsers maiores (sequência, alternativa, repetição), de modo que o parser tem a forma da gramática. O Dormant usa a biblioteca de combinators `nom`, a mesma do MiniC. Escrever combinators genéricos próprios em Rust exige funções que recebem e devolvem closures, com lifetimes nos tipos, a parte mais dura da linguagem para quem está começando.
-- **Interface:** no semestre, uma CLI com cinco subcomandos: `dormant parse` (Entrega 2), `dormant check` e `dormant run` (Entrega 3), `dormant build -o <dir>` (com flag opcional `--islands`, ADR 0006) e `dormant compat` (Entrega 4).
+- **Interface:** no semestre, uma CLI com cinco subcomandos: `dormant parse` (Entrega 2), `dormant check` e `dormant run` (Entrega 3), `dormant build -o <dir>` e `dormant compat` (Entrega 4). `check` e `build` aceitam `--islands`, para arquivos que misturam Dormant e TypeScript (Seção 7.9).
 - **Alvo:** JavaScript gerado a partir do TAC otimizado (Seção 5.1), executado por um Runtime mínimo em JavaScript que agenda os `sleep`s, chama os Steps e persiste os Checkpoints. O Runtime acessa o armazenamento por uma interface pequena, então roda em qualquer motor JavaScript (Node, Deno, Bun). De reserva fica um segundo back-end sobre o mesmo TAC: bytecode próprio executado por uma VM em Rust (ADR 0005).
 - **TAC (código de três endereços):** cada instrução tem no máximo uma operação, o que torna explícitos os valores intermediários.
 - **CFG (grafo de fluxo de controle):** organiza o TAC em blocos básicos ligados pelos saltos possíveis. É sobre ele que rodam as análises de fluxo de dados (liveness, propagação de constantes, expressões disponíveis).
@@ -456,7 +456,7 @@ flowchart LR
 | `idiv(a, b)`, `DIA`, `console.log(x)` | Um operador, um literal e um nó `Log` |
 | Texto da string como foi escrito | O valor, com os escapes decodificados |
 
-O corpo de um Step pode ser `Local` ou `External`. No segundo caso só a assinatura é conhecida, e o verificador confere as chamadas contra ela; é o que o modo `--islands` usa.
+O corpo de um Step pode ser `Local` ou `External`. No segundo caso só a assinatura é conhecida, e o verificador confere as chamadas contra ela; é o que o modo `--islands` usa (Seção 7.9).
 
 **Literais de lista em duas etapas.** O tipo de quase toda expressão se descobre de baixo para cima. Um literal de lista é a exceção, porque `[1, 2]` pode ser `int[]` ou `float[]`. O verificador monta primeiro um rascunho, em que a lista ainda não tem tipo, e o fixa quando o contexto (uma anotação, um parâmetro, um retorno) diz qual é. Sem contexto, usa o menor tipo que serve para todos os elementos.
 
@@ -770,6 +770,60 @@ O diagnóstico e os avisos saem em `stderr`. Sem incompatibilidades, um resumo s
 
 **O que a comparação não vê.** O `suspensionId` é a posição do ponto no fonte. Um ponto inserido no meio desloca os seguintes, e cada um passa a ser comparado com o vizinho. Em geral isso aparece como incompatibilidade. Se os dois vizinhos têm o mesmo Stack map (dois `sleep`s seguidos com as mesmas Variáveis vivas, por exemplo), a comparação e o Runtime os aceitam, e a execução antiga retoma no ponto que ocupa aquela posição. O aviso de ponto novo é o sinal para conferir.
 
+### 7.9 Arquivos mistos: o modo `--islands` (Entrega 4)
+
+Um Step de verdade usa SDKs, classes, closures e tudo o que o Dormant deixa de fora. Com `--islands`, os Steps são escritos em TypeScript livre, no mesmo arquivo dos Workflows. O Dormant compila só os Workflows, e o `tsc` compila o arquivo inteiro, sem nenhuma alteração:
+
+```mermaid
+flowchart LR
+    SRC["app.ts"] --> TSC["tsc"] --> JS["out/app.js<br/>Steps e o resto"]
+    SRC --> ISL["dormant build<br/>--islands"] --> SIB["out/app.dormant.js<br/>Workflows"]
+    SIB -->|"import * as $user"| JS
+    SIB --> RT["out/dormant-runtime.js"]
+```
+
+```sh
+tsc app.ts --outDir out --target es2022 --module nodenext --strict
+dormant build --islands app.ts -o out
+node out/app.dormant.js --fn comprar --args '[["livro"]]' --checkpoint c.json
+```
+
+O módulo gerado vai ao lado do módulo do `tsc`, e por isso é chamado de **módulo irmão**. Ele tem a mesma CLI, o mesmo Checkpoint e o mesmo `metadata.json` da Seção 7.6. A ordem dos dois comandos não importa. A saída do `tsc` precisa ser ESM (`"type": "module"` no `package.json` do projeto).
+
+**Ilhas e água.** Uma *Island Grammar* descreve em detalhe só as construções que interessam (as **ilhas**) e trata o resto do arquivo como **água**, que se atravessa sem entender. `parse_islands`, em `src/island/`, conhece duas ilhas:
+
+| No nível superior do arquivo | O que é lido |
+|---|---|
+| Função com `"use workflow";` | A função inteira, pelo parser da Entrega 2. Um erro dentro dela é erro do arquivo, com linha e coluna |
+| Função exportada com `"use step";` | A assinatura, que só usa tipos do Dormant. O corpo é água |
+| Qualquer outra coisa | Nada: é água |
+
+Para atravessar a água basta saber onde cada `{` fecha. O scanner reconhece comentários, strings e templates, com `${ }` aninhados, porque uma chave ou uma diretiva dentro deles é só texto.
+
+**O censo.** O perigo desse método é o silêncio: um Workflow com um engano na forma viraria água e sumiria da saída. Por isso toda diretiva do arquivo é conferida. Se ela não é o primeiro comando de uma função de topo (está numa arrow function, num método, numa função aninhada, num `export default` ou depois de outro comando), o arquivo é recusado. O mesmo vale para um Step sem `export`, uma diretiva com aspas simples ou sem `;`, e uma chave que não fecha. O texto `"use step"` usado como valor, como em `registrar("use step")`, não é uma diretiva.
+
+**O que um Workflow enxerga.** Os Steps e o prelúdio. Uma função comum do arquivo é TypeScript, cuja pureza o verificador não conhece, e chamá-la é erro. O prelúdio é só do compilador: para o `tsc`, o arquivo declara os tipos e nomes que usa (`type int = number;`, `declare function sleep(ms: int): Promise<void>;`), e os Steps não o têm em execução.
+
+**A fronteira.** Para o `tsc`, `int` é `number`, e um `as any` deixa passar qualquer coisa. O Runtime confere então o retorno de cada Step externo contra o tipo declarado, elemento por elemento, antes que ele chegue ao Workflow:
+
+```text
+app.dormant.js: o Step `cotar` devolveu um valor fora do tipo declarado, `int[]`: em [1]: esperava int, veio 1.5
+```
+
+| Tipo declarado | O que é aceito |
+|---|---|
+| `int` | Inteiro finito. `NaN`, que um cálculo do Dormant pode produzir, aqui é recusado: vindo de um Step, é quase sempre um engano |
+| `float` | Qualquer número |
+| `string` | String sem metade de um par de surrogates |
+| `T[]` | Um array de verdade, sem buracos, com todos os elementos do tipo `T` |
+| `void` | Qualquer valor, que é descartado. Em TypeScript, `void` diz que quem chama não deve usar o retorno, e não que ele é `undefined` |
+
+O valor recusado encerra com código `1`, e o Step continua pendente no Checkpoint. Como o Step já executou, retomar repete o efeito dele. As listas são copiadas nos dois sentidos: o que o Step alterar numa lista que recebeu ou devolveu não chega ao Workflow nem ao Checkpoint.
+
+**Limitação: expressões regulares.** Saber se um `/` divide ou abre uma regex exige a gramática inteira do TypeScript, e o scanner trata todo `/` como símbolo. Uma regex com aspas, crases ou chaves desequilibradas (`/"/g`) desencontra a leitura. Em geral isso aparece como erro, e a mensagem cita as expressões regulares. Pode passar despercebido se o desencontro se desfizer adiante: uma regex com `/*` dentro, por exemplo, abre um comentário que acaba no próximo `*/`, e o que houver entre os dois some. A saída é escrever a regex com `new RegExp("...")` ou deixá-la noutro arquivo. O Effect set impresso por `dormant check --islands` mostra quais Workflows foram vistos.
+
+`dormant run` recusa `--islands`, porque o interpretador não executa TypeScript.
+
 ## 8. Escopo da primeira versão
 
 **Fora da primeira versão:**
@@ -782,7 +836,7 @@ O diagnóstico e os avisos saem em `stderr`. Sem incompatibilidades, um resumo s
 - objetos e classes;
 - closures;
 - generics e union types;
-- módulos;
+- módulos (no modo `--islands`, a parte em TypeScript pode importar; Seção 7.9);
 - Migração de execuções em andamento para uma nova versão do Workflow (a v1 só detecta a incompatibilidade; Seção 4.2).
 
 **Closures** são o corte menos óbvio. Para salvar uma closure viva numa pausa seria preciso salvar o seu código, que pode mudar entre versões, e as variáveis que ela captura, que podem ser compartilhadas com outras closures (salvá-las separadamente criaria cópias e mudaria o comportamento). O caminho de evolução já está mapeado:
@@ -798,6 +852,7 @@ O diagnóstico e os avisos saem em `stderr`. Sem incompatibilidades, um resumo s
 - **Testes de retomada:** para cada ponto de suspensão de um programa, interromper a execução naquele ponto, retomar, e verificar que a saída final é a mesma de uma execução sem interrupções, tanto no replay quanto no snapshot.
 - **Testes de compatibilidade** (`tests/evolution.rs` e `tests/compat_cli.rs`)**:** pares de versões de um mesmo Workflow, com os Pontos de suspensão que o diagnóstico deve apontar como incompatíveis (ou nenhum). Cada par também é executado: a versão antiga para em cada ponto, e o Runtime da nova precisa recusar exatamente os pontos que o `dormant compat` apontou.
 - **Testes do Effect set:** Steps em código que a propagação de constantes e a remoção de blocos inalcançáveis provam inalcançável saem do Effect set refinado; os demais permanecem.
+- **Testes do modo `--islands`** (`tests/islands.rs`, `tests/islands_cli.rs` e `tests/islands_tsc.rs`)**:** o mesmo Workflow, cercado de pedaços de TypeScript escolhidos para confundir o scanner, precisa dar a mesma AST que sozinho. O arquivo cortado em cada byte não pode travar o scanner. A fronteira do Runtime é testada com um módulo já em JavaScript, e um teste à parte usa o `tsc` real.
 
 ## 10. Referências
 
@@ -821,6 +876,7 @@ O diagnóstico e os avisos saem em `stderr`. Sem incompatibilidades, um resumo s
 **Implementação**
 
 - `nom` — parser combinators em Rust: <https://github.com/rust-bakery/nom>
+- L. Moonen, *Generating Robust Parsers using Island Grammars*, WCRE 2001: <https://ir.cwi.nl/pub/4325>
 - MiniC — a linguagem de referência da disciplina, em Rust: <https://github.com/rbonifacio/MiniC>
 
 **Livros**
